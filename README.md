@@ -1,0 +1,87 @@
+# llmgw-extension (Private Companion Sidecar)
+
+Stateless, custody-free companion daemon for `llm-gateway`.
+
+It encapsulates integrations that rely on client impersonation, undocumented upstream protocols, or non-standard token exchanges:
+
+1. **OpenAI Codex** (`openai_codex`): ChatGPT backend API, device code flow, PKCE token exchange & rotation.
+2. **Google Antigravity** (`google_antigravity`): Cloud Code Assist `v1internal` API, browser OAuth, project resolution.
+3. **GitHub Copilot** (`github_copilot`): GitHub session token exchange, device flow, `vscode-chat` client emulation.
+4. **Edge TTS** (`edge_tts`): Read-aloud websocket client, SSML generation, Sec-MS-GEC signing.
+5. **OpenCode Zen Anonymous** (`opencode_zen_anonymous`): OpenCode CLI emulation (`Bearer public`, `x-opencode-*` headers, multi-turn assistant).
+6. **Anthropic Setup Token** (`anthropic_setup_token`): Claude Code subscription OAuth bearer tokens.
+
+---
+
+## Architecture
+
+- **Stateless:** Extension holds zero secrets on disk, zero SQLite databases, and zero persisted configuration.
+- **Loopback API:** Exposes HTTP + SSE on port `18888` protected by a shared secret (`LLMGW_EXTENSION_SECRET`).
+- **Gateway Delegator:** `llm-gateway` delegates calls to the extension when configured.
+
+---
+
+## Releases
+
+The extension follows semantic versioning. Release tags use `vMAJOR.MINOR.PATCH`;
+container tags omit the leading `v`.
+
+- Native binaries and checksums: the repository's GitHub Releases page.
+- Container: `ghcr.io/kayiik/llmgw-extension:0.0.1`.
+- Runtime identity: `llmgw-extension version`.
+
+The repository and container are private. Authenticate with GitHub before
+downloading either one.
+
+### Compatibility for 0.0.1
+
+- `llm-gateway 0.0.1` or later; the gateway forwards the Codex OAuth client
+  its operator configures, sends Codex Responses requests natively, and sends
+  each provider's timeout, which this release applies to the provider;
+  without one, a provider's answer may take 300 seconds to begin and pause as
+  long between two reads
+- `llmgw-core 0.0.1`
+- `llm-provider-auth 0.0.1`
+- `llm-translate 0.0.1`
+
+See [CHANGELOG.md](CHANGELOG.md) for the release contents.
+
+## Running with Docker (Both Gateway & Extension)
+
+The included `docker-compose.yml` runs version-pinned gateway and extension
+containers side-by-side on an internal bridge network:
+
+```bash
+# 1. Start both services
+export LLMGW_EXTENSION_SECRET="$(openssl rand -hex 32)"
+docker login ghcr.io
+docker compose up -d
+
+# 2. Check logs
+docker compose logs -f
+
+# 3. Test gateway health (port 8787)
+curl http://localhost:8787/health
+```
+
+The gateway reaches the extension at `http://extension:18888` inside the container network. Only the gateway's port `8787` is published to the host.
+
+---
+
+## Running as Local Binaries
+
+### 1. Build and Run the Extension
+```bash
+go build -o llmgw-extension ./cmd/llmgw-extension
+./llmgw-extension version
+./llmgw-extension -port 18888
+```
+
+### 2. Run the Gateway with Extension Attached
+```bash
+export LLMGW_EXTENSION_ENABLED=1
+export LLMGW_EXTENSION_URL=http://127.0.0.1:18888
+export LLMGW_EXTENSION_SECRET=changeme-shared-secret
+
+./llmgw serve
+```

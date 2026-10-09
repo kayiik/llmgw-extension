@@ -1,0 +1,34 @@
+services:
+  gateway:
+    image: ghcr.io/kayiik/llm-gateway:0.0.1
+    container_name: llmgw
+    restart: unless-stopped
+    ports:
+      # The gateway runs without client keys, so it is published on this host only.
+      - "127.0.0.1:8787:8787"
+    environment:
+      - LLMGW_PORT=8787
+      - LLMGW_HOST=0.0.0.0
+      - LLMGW_EXTENSION_ENABLED=1
+      - LLMGW_EXTENSION_URL=http://extension:18888
+      - LLMGW_EXTENSION_SECRET=${LLMGW_EXTENSION_SECRET:?LLMGW_EXTENSION_SECRET is required}
+      - LLMGW_STATE_DIR=/data/state
+      - LLMGW_ALLOW_UNAUTHENTICATED_API=1
+    volumes:
+      - gateway_state:/data/state
+    depends_on:
+      - extension
+
+  extension:
+    image: ghcr.io/kayiik/llmgw-extension:0.0.1
+    container_name: llmgw-extension
+    restart: unless-stopped
+    environment:
+      - LLMGW_EXTENSION_SECRET=${LLMGW_EXTENSION_SECRET:?LLMGW_EXTENSION_SECRET is required}
+      - LLMGW_OPENAI_CODEX_CLIENT_ID=${LLMGW_OPENAI_CODEX_CLIENT_ID:-}
+      - LLMGW_GOOGLE_ANTIGRAVITY_CLIENT_ID=${LLMGW_GOOGLE_ANTIGRAVITY_CLIENT_ID:-}
+      - LLMGW_GOOGLE_ANTIGRAVITY_CLIENT_SECRET=${LLMGW_GOOGLE_ANTIGRAVITY_CLIENT_SECRET:-}
+    # No exposed ports to host required; only gateway reaches extension over internal docker network
+
+volumes:
+  gateway_state:
