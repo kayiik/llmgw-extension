@@ -1,6 +1,6 @@
 services:
   gateway:
-    image: ghcr.io/kayiik/llm-gateway:0.0.1
+    image: ghcr.io/kayiik/llm-gateway:0.0.2
     container_name: llmgw
     restart: unless-stopped
     ports:
