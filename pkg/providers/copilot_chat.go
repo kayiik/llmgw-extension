@@ -35,6 +35,14 @@ func openAIChatForwarded(field string) bool {
 	return false
 }
 
+// copilotChatForwarded reports a Chat field Copilot's Chat Completions is
+// sent: those openAIChatForwarded names, and response_format. Copilot takes
+// it as OpenAI does, and its catalog reports which models honour structured
+// outputs; dropping it would answer a request for JSON in free text.
+func copilotChatForwarded(field string) bool {
+	return field == "response_format" || openAIChatForwarded(field)
+}
+
 func openAIChatFacadeField(field string) bool {
 	switch field {
 	case "temperature", "top_p", "max_tokens", "max_completion_tokens", "stop", "tools", "tool_choice",
@@ -50,11 +58,11 @@ func openAIChatFacadeField(field string) bool {
 // max_completion_tokens unless the request limits its output already.
 const copilotOutputLimit = "_max_output_tokens"
 
-// prepareChat shapes a Chat request exactly as the gateway's Copilot
-// transport does. It sends the messages and the fields that transport
-// forwards, the OpenAI-compatible transport's openAIChatForwarded, and drops
-// every other field, reporting it at its path; see copilotDropped. The
-// gateway drops those too, so the request is still served.
+// prepareChat shapes a Chat request as the gateway's Copilot transport did,
+// with response_format besides. It sends the messages and the fields
+// copilotChatForwarded names, and drops every other field, reporting it at
+// its path; see copilotDropped. The gateway drops those too, so the request
+// is still served.
 //
 // With adaptation on, a model whose catalog row lists Responses but not
 // Chat Completions is served over Responses, and a model that lists
@@ -91,7 +99,7 @@ func (p *Copilot) prepareChat(request core.Request, stream bool) (copilotChat, e
 		value := body[field]
 		switch {
 		case value == nil, field == "model", field == "stream", field == "messages", field == "force_api_support", field == copilotOutputLimit:
-		case openAIChatForwarded(field):
+		case copilotChatForwarded(field):
 			options[field] = value
 		default:
 			losses = append(losses, copilotDropped(field, value, "the Copilot transport does not carry this Chat field"))

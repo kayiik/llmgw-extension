@@ -20,7 +20,7 @@ services:
       - extension
 
   extension:
-    image: ghcr.io/kayiik/llmgw-extension:0.0.1
+    image: ghcr.io/kayiik/llmgw-extension:0.0.2
     container_name: llmgw-extension
     restart: unless-stopped
     environment:
