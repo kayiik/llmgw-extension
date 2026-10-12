@@ -26,7 +26,7 @@ const (
 		`"user":"fixture-user","fallback_timeout_ms":5000,` +
 		`"force_api_support":false,"seed":null}`
 	copilotRichChatUpstream = `{"max_tokens":64,"messages":[{"content":"Say <b>hello</b> & more","role":"user"}],"metadata":{"client":"fixture"},` +
-		`"model":"gpt-fixture","reasoning_effort":"low","stop":["END"],"stream":false,"temperature":1,"tool_choice":"auto",` +
+		`"model":"gpt-fixture","reasoning_effort":"low","response_format":{"type":"json_object"},"stop":["END"],"stream":false,"temperature":1,"tool_choice":"auto",` +
 		`"tools":[{"function":{"name":"lookup","parameters":{"properties":{"n":{"maximum":1000,"type":"integer"}},"type":"object"}},"type":"function"}],"top_p":0.5}`
 	copilotChatAnswer = `{"id":"chatcmpl-fixture","object":"chat.completion","model":"gpt-fixture","choices":[{"index":0,"message":{"role":"assistant","content":"Hello <b>there</b>"},"finish_reason":"stop"}]}`
 	// copilotRoutedChat is the Chat body the gateway's Copilot facade hands
@@ -67,8 +67,9 @@ func TestNewCopilotRequiresAuthAndTheProductsIdentity(t *testing.T) {
 }
 
 // The gateway's Chat facade forwards nine fields and its transport sends
-// each that is not null; everything else is dropped, never refused. The
-// body, the headers and the answer must match the gateway byte for byte.
+// each that is not null, with response_format besides; everything else is
+// dropped, never refused. The body, the headers and the answer must match
+// the gateway byte for byte.
 func TestCopilotShapesChatAsTheGatewayDoes(t *testing.T) {
 	t.Parallel()
 	backend := newCopilotBackend(t, answerCopilotChat)
@@ -92,7 +93,6 @@ func TestCopilotShapesChatAsTheGatewayDoes(t *testing.T) {
 	want := []core.Loss{
 		{Path: "fallback_timeout_ms", Class: translate.LossDropped, Severity: translate.LossAdvisory, Detail: "the Copilot transport does not carry this Chat field"},
 		{Path: "n", Class: translate.LossDropped, Severity: translate.LossAdvisory, Detail: "the Copilot transport does not carry this Chat field"},
-		{Path: "response_format", Class: translate.LossDropped, Severity: translate.LossMaterial, Detail: "the Copilot transport does not carry this Chat field"},
 		{Path: "user", Class: translate.LossDropped, Severity: translate.LossAdvisory, Detail: "the Copilot transport does not carry this Chat field"},
 	}
 	if !reflect.DeepEqual(response.Losses, want) {
@@ -129,6 +129,65 @@ func TestCopilotForwardsTheTransportsChatFields(t *testing.T) {
 	}
 	for _, call := range calls {
 		assertCopilotHeaders(t, call.header, "session-1", "application/json", true)
+	}
+}
+
+// Copilot is sent response_format, so a request for a JSON object or a JSON
+// schema is answered in that structure rather than in free text, streamed
+// or not. A model served over Responses is not sent it, because the
+// conversion does not carry it, and the loss is reported as material.
+func TestCopilotSendsResponseFormat(t *testing.T) {
+	t.Parallel()
+	const asked = `{"messages":[{"role":"user","content":"Reply in JSON."}],` +
+		`"response_format":{"type":"json_schema","json_schema":{"name":"verdict","schema":{"type":"object"}}}}`
+	backend := newCopilotBackend(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		switch r.URL.Path {
+		case "/api/models":
+			writeCopilotJSON(w, map[string]any{"data": []any{
+				map[string]any{"id": "chat-model", "supported_endpoints": []any{"/chat/completions"}},
+				map[string]any{"id": "responses-model", "supported_endpoints": []any{"/responses"}},
+			}})
+		case "/api/responses":
+			_, _ = io.WriteString(w, copilotResponsesReply)
+		default:
+			answerCopilotChat(w, r, body)
+		}
+	})
+	provider := newFixtureCopilot(t, backend)
+	if _, err := provider.ListModels(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	backend.take()
+	request := copilotRequest(core.ModelSurfaceChatCompletions, "chat-model", asked, copilotCredential("caller-oauth"))
+	response, err := provider.Invoke(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := provider.Stream(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drainCopilot(t, stream)
+	if len(response.Losses) != 0 || len(core.StreamLosses(stream)) != 0 {
+		t.Fatalf("losses = %+v and %+v, want none", response.Losses, core.StreamLosses(stream))
+	}
+	want := `{"messages":[{"content":"Reply in JSON.","role":"user"}],"model":"chat-model",` +
+		`"response_format":{"json_schema":{"name":"verdict","schema":{"type":"object"}},"type":"json_schema"},"stream":false}`
+	_, calls := backend.take()
+	if len(calls) != 2 || calls[0].body != want || calls[1].body != strings.Replace(want, `"stream":false`, `"stream":true`, 1) {
+		t.Fatalf("upstream = %+v\nwant %s", calls, want)
+	}
+
+	adapted := copilotRequest(core.ModelSurfaceChatCompletions, "responses-model", asked, copilotCredential("caller-oauth"))
+	response, err = provider.Invoke(context.Background(), adapted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := lossPaths(response.Losses); !reflect.DeepEqual(got, []string{"material dropped response_format"}) {
+		t.Fatalf("losses = %v, want response_format dropped as material", got)
+	}
+	if _, calls := backend.take(); len(calls) != 1 || calls[0].path != "/api/responses" || strings.Contains(calls[0].body, "json_schema") {
+		t.Fatalf("upstream = %+v, want Responses without the format", calls)
 	}
 }
 

@@ -27,19 +27,21 @@ The extension follows semantic versioning. Release tags use `vMAJOR.MINOR.PATCH`
 container tags omit the leading `v`.
 
 - Native binaries and checksums: the repository's GitHub Releases page.
-- Container: `ghcr.io/kayiik/llmgw-extension:0.0.1`.
+- Container: `ghcr.io/kayiik/llmgw-extension:0.0.2`.
 - Runtime identity: `llmgw-extension version`.
 
 The repository and container are private. Authenticate with GitHub before
 downloading either one.
 
-### Compatibility for 0.0.1
+### Compatibility for 0.0.2
 
 - `llm-gateway 0.0.1` or later; the gateway forwards the Codex OAuth client
   its operator configures, sends Codex Responses requests natively, and sends
   each provider's timeout, which this release applies to the provider;
   without one, a provider's answer may take 300 seconds to begin and pause as
-  long between two reads
+  long between two reads. From `llm-gateway 0.0.2` the gateway also sends
+  GitHub Copilot a Chat Completions request's `response_format`, which this
+  release forwards
 - `llmgw-core 0.0.1`
 - `llm-provider-auth 0.0.1`
 - `llm-translate 0.0.1`
