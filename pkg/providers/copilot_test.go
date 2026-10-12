@@ -134,8 +134,7 @@ func TestCopilotForwardsTheTransportsChatFields(t *testing.T) {
 
 // Copilot is sent response_format, so a request for a JSON object or a JSON
 // schema is answered in that structure rather than in free text, streamed
-// or not. A model served over Responses is not sent it, because the
-// conversion does not carry it, and the loss is reported as material.
+// or not. A model served over Responses is sent it as its text.format.
 func TestCopilotSendsResponseFormat(t *testing.T) {
 	t.Parallel()
 	const asked = `{"messages":[{"role":"user","content":"Reply in JSON."}],` +
@@ -183,11 +182,13 @@ func TestCopilotSendsResponseFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := lossPaths(response.Losses); !reflect.DeepEqual(got, []string{"material dropped response_format"}) {
-		t.Fatalf("losses = %v, want response_format dropped as material", got)
+	if got := lossPaths(response.Losses); !reflect.DeepEqual(got, []string{"advisory renamed response_format"}) {
+		t.Fatalf("losses = %v, want response_format renamed", got)
 	}
-	if _, calls := backend.take(); len(calls) != 1 || calls[0].path != "/api/responses" || strings.Contains(calls[0].body, "json_schema") {
-		t.Fatalf("upstream = %+v, want Responses without the format", calls)
+	wantResponses := `{"input":[{"content":"Reply in JSON.","role":"user"}],"model":"responses-model",` +
+		`"text":{"format":{"name":"verdict","schema":{"type":"object"},"type":"json_schema"}}}`
+	if _, calls := backend.take(); len(calls) != 1 || calls[0].path != "/api/responses" || calls[0].body != wantResponses {
+		t.Fatalf("upstream = %+v\nwant %s", calls, wantResponses)
 	}
 }
 
