@@ -23,6 +23,9 @@ type copilotChat struct {
 	// marked is an explicit force_api_support: true, which the gateway
 	// answers with its adaptation marker in the body.
 	marked bool
+	// adapt is whether the request may be served over Responses: the
+	// configuration's adaptation, unless force_api_support says otherwise.
+	adapt  bool
 	losses []core.Loss
 }
 
@@ -71,6 +74,13 @@ const copilotOutputLimit = "_max_output_tokens"
 // reasoning efforts takes max_tokens as max_completion_tokens. A boolean
 // force_api_support turns adaptation on or off for the request.
 func (p *Copilot) prepareChat(request core.Request, stream bool) (copilotChat, error) {
+	route, known := p.route(request.Model)
+	return p.shapeChat(request, stream, route, known)
+}
+
+// shapeChat is prepareChat for the route given, known or not, rather than
+// the model's.
+func (p *Copilot) shapeChat(request core.Request, stream bool, route copilotRoute, known bool) (copilotChat, error) {
 	body, err := copilotPayload(request)
 	if err != nil {
 		return copilotChat{}, err
@@ -110,7 +120,6 @@ func (p *Copilot) prepareChat(request core.Request, stream bool) (copilotChat, e
 	if limit := body[copilotOutputLimit]; limit != nil && options["max_tokens"] == nil && options["max_completion_tokens"] == nil {
 		options["max_completion_tokens"] = limit
 	}
-	route, known := p.route(request.Model)
 	if adapt && known && route.preferred() == "responses" {
 		return copilotChatOverResponses(request.Model, messages, options, marked, losses)
 	}
@@ -123,7 +132,7 @@ func (p *Copilot) prepareChat(request core.Request, stream bool) (copilotChat, e
 		})
 	}
 	options["model"], options["messages"], options["stream"] = request.Model, messages, stream
-	return copilotChat{payload: options, vision: copilotChatImages(messages), marked: marked, losses: translate.NewReport(losses...).Losses}, nil
+	return copilotChat{payload: options, vision: copilotChatImages(messages), marked: marked, adapt: adapt, losses: translate.NewReport(losses...).Losses}, nil
 }
 
 // copilotChatOverResponses converts a Chat request into the Responses
@@ -152,7 +161,7 @@ func copilotChatOverResponses(model string, messages []any, options map[string]a
 	}
 	return copilotChat{
 		payload: converted.Value, responses: true, vision: copilotResponsesImages(converted.Value["input"]),
-		marked: marked, losses: translate.NewReport(append(losses, conversion...)...).Losses,
+		marked: marked, adapt: true, losses: translate.NewReport(append(losses, conversion...)...).Losses,
 	}, nil
 }
 

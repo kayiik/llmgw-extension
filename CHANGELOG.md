@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Serves a GitHub Copilot model over Responses when Copilot refuses it over
+  Chat Completions as `unsupported_api_for_model`, as it serves a model whose
+  catalog row lists only Responses, and routes the model that way from then
+  on. A daemon that has not listed the Copilot catalog since it started no
+  longer fails Chat Completions, Messages and translated Responses requests
+  for such a model until the catalog is synced.
+
 ## 0.0.3 — 2026-10-12
 
 - Sends a model GitHub Copilot serves over Responses a Chat Completions

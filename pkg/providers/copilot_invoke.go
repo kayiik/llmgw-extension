@@ -30,6 +30,9 @@ func (p *Copilot) invokeChat(ctx context.Context, request core.Request) (core.Re
 		return core.Response{}, err
 	}
 	if response.StatusCode >= http.StatusBadRequest {
+		if chat.adapt && copilotRefusesChat(response, raw) {
+			return p.invokeRefusedChat(ctx, request)
+		}
 		return core.Response{}, copilotStatusFailure(response, raw)
 	}
 	if err := copilotCheckChat(raw); err != nil {
@@ -58,6 +61,9 @@ func (p *Copilot) streamChat(ctx context.Context, request core.Request) (core.St
 	}
 	if response.StatusCode >= http.StatusBadRequest {
 		raw, _ := copilotAnswer(ctx, response)
+		if chat.adapt && copilotRefusesChat(response, raw) {
+			return p.streamRefusedChat(ctx, request)
+		}
 		return nil, copilotStatusFailure(response, raw)
 	}
 	return newCopilotStream(ctx, response.Body, chat.losses), nil
