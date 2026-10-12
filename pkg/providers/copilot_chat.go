@@ -43,10 +43,12 @@ func copilotChatForwarded(field string) bool {
 	return field == "response_format" || openAIChatForwarded(field)
 }
 
+// openAIChatFacadeField reports a Chat field Chat served over Responses
+// carries: llm-translate converts each, response_format to text.format.
 func openAIChatFacadeField(field string) bool {
 	switch field {
 	case "temperature", "top_p", "max_tokens", "max_completion_tokens", "stop", "tools", "tool_choice",
-		"metadata", "reasoning_effort":
+		"metadata", "reasoning_effort", "response_format":
 		return true
 	}
 	return false

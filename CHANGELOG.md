@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.3 — 2026-10-12
+
+- Sends a model GitHub Copilot serves over Responses a Chat Completions
+  request's `response_format` as its `text.format`, so that model also
+  answers in the structure the request asks for. Gateways from `llm-gateway
+  0.0.3` send the field for these models.
+- Builds on `llmgw-core 0.0.2` and `llm-translate 0.0.2`, which carry
+  `response_format` and `text.format` between Chat and Responses.
+
 ## 0.0.2 — 2026-10-12
 
 - Sends GitHub Copilot a Chat Completions request's `response_format`, so a
