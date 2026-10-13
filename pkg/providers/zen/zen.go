@@ -316,11 +316,6 @@ func verifiedStatus(status string) bool {
 	}
 }
 
-type catalogEnvelopeRow struct {
-	object  string
-	created int64
-}
-
 func (c *Client) get(ctx context.Context, endpoint string, anonymous bool) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -809,9 +804,7 @@ func validateProbeSSE(surface core.ModelSurface, data []byte) error {
 		if !found {
 			value = ""
 		}
-		if strings.HasPrefix(value, " ") {
-			value = value[1:]
-		}
+		value = strings.TrimPrefix(value, " ")
 		if field == "data" {
 			fields = append(fields, value)
 		}
