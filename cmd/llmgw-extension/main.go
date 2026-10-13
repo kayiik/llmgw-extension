@@ -5,9 +5,11 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -26,59 +28,37 @@ func main() {
 		}
 	}
 
-	var (
-		port              int
-		host              string
-		secret            string
-		codexClientID     string
-		antigravityID     string
-		antigravitySecret string
-		copilotGhCLI      bool
-	)
-	// An unreadable value in the environment fails the start, but only once
-	// the flags are parsed, so -h still works.
-	copilotGhCLIDefault, copilotGhCLIErr := boolFromEnv(copilotGhCLIEnv)
-
-	flag.IntVar(&port, "port", 18888, "port to listen on")
-	flag.StringVar(&host, "host", "127.0.0.1", "host to bind to")
-	flag.StringVar(&secret, "secret", os.Getenv("LLMGW_EXTENSION_SECRET"), "shared secret for authentication")
-	flag.StringVar(&codexClientID, "codex-client-id", envOrDefault("LLMGW_OPENAI_CODEX_CLIENT_ID", "app_EMoamEEZ73f0CkXaXp7hrann"), "OpenAI Codex OAuth client ID")
-	flag.StringVar(&antigravityID, "antigravity-client-id", os.Getenv("LLMGW_GOOGLE_ANTIGRAVITY_CLIENT_ID"), "Google Antigravity OAuth client ID")
-	flag.StringVar(&antigravitySecret, "antigravity-client-secret", os.Getenv("LLMGW_GOOGLE_ANTIGRAVITY_CLIENT_SECRET"), "Google Antigravity OAuth client secret")
-	flag.BoolVar(&copilotGhCLI, "copilot-gh-cli", copilotGhCLIDefault,
-		"serve Copilot requests that carry no credential with this host's GitHub CLI login (gh auth token), "+
-			"so anyone who can reach the daemon acts as that GitHub user (default from "+copilotGhCLIEnv+", else off)")
-	flag.Parse()
-	if copilotGhCLIErr != nil {
-		log.Fatal(copilotGhCLIErr)
+	start, err := parseSettings(flag.CommandLine, os.Args[1:], os.Getenv)
+	if err != nil {
+		log.Fatal(err)
 	}
-	addr := fmt.Sprintf("%s:%d", host, port)
+	addr := start.addr()
 
-	if warning := secretWarning(secret, addr); warning != "" {
+	if warning := secretWarning(start.secret, addr); warning != "" {
 		log.Println(warning)
 	}
-	if copilotGhCLI {
+	if start.copilotGhCLI {
 		log.Println("WARNING: Copilot requests without a credential are served with this host's GitHub CLI login")
 	}
 
-	srv := server.NewServer(secret)
+	srv := server.NewServer(start.secret)
 
 	// 1. Codex
-	codexV, err := providers.NewCodexVertical(codexClientID, "", nil)
+	codexV, err := providers.NewCodexVertical(start.codexClientID, "", nil)
 	if err != nil {
 		log.Fatalf("failed to init codex vertical: %v", err)
 	}
 	srv.Register(codexV)
 
 	// 2. Antigravity
-	antigravityV, err := providers.NewAntigravityVertical(antigravityID, antigravitySecret, nil)
+	antigravityV, err := providers.NewAntigravityVertical(start.antigravityID, start.antigravitySecret, nil)
 	if err != nil {
 		log.Fatalf("failed to init antigravity vertical: %v", err)
 	}
 	srv.Register(antigravityV)
 
 	// 3. Copilot
-	copilotV, err := providers.NewCopilotVertical(nil, providers.WithCopilotGhCLI(copilotGhCLI))
+	copilotV, err := providers.NewCopilotVertical(nil, providers.WithCopilotGhCLI(start.copilotGhCLI))
 	if err != nil {
 		log.Fatalf("failed to init copilot vertical: %v", err)
 	}
@@ -155,9 +135,60 @@ func secretWarning(secret, addr string) string {
 		"the daemon on " + addr + " serves any caller that can reach it, unauthenticated"
 }
 
-func envOrDefault(key, fallback string) string {
-	if val := os.Getenv(key); val != "" {
-		return val
+// settings are what the daemon starts with: its flags, which the
+// environment can default.
+type settings struct {
+	port              int
+	host              string
+	secret            string
+	codexClientID     string
+	antigravityID     string
+	antigravitySecret string
+	copilotGhCLI      bool
+}
+
+// The variables that supply the two secrets when their flags are not given.
+const (
+	secretEnv            = "LLMGW_EXTENSION_SECRET"
+	antigravitySecretEnv = "LLMGW_GOOGLE_ANTIGRAVITY_CLIENT_SECRET"
+)
+
+// parseSettings reads args as the daemon's flags, with getenv supplying
+// their defaults. A secret's variable is read once the flags are parsed
+// rather than made its flag's default, because the flag package prints
+// every default in its usage, and -h would print the secret. An unreadable
+// boolean in the environment fails the start only after parsing, so -h
+// still works.
+func parseSettings(flags *flag.FlagSet, args []string, getenv func(string) string) (settings, error) {
+	var start settings
+	copilotGhCLIDefault, copilotGhCLIErr := boolFromEnv(getenv, copilotGhCLIEnv)
+	flags.IntVar(&start.port, "port", 18888, "port to listen on")
+	flags.StringVar(&start.host, "host", "127.0.0.1", "host to bind to")
+	flags.StringVar(&start.secret, "secret", "", "shared secret for authentication (default from "+secretEnv+")")
+	flags.StringVar(&start.codexClientID, "codex-client-id", valueOr(getenv("LLMGW_OPENAI_CODEX_CLIENT_ID"), "app_EMoamEEZ73f0CkXaXp7hrann"), "OpenAI Codex OAuth client ID")
+	flags.StringVar(&start.antigravityID, "antigravity-client-id", getenv("LLMGW_GOOGLE_ANTIGRAVITY_CLIENT_ID"), "Google Antigravity OAuth client ID")
+	flags.StringVar(&start.antigravitySecret, "antigravity-client-secret", "", "Google Antigravity OAuth client secret (default from "+antigravitySecretEnv+")")
+	flags.BoolVar(&start.copilotGhCLI, "copilot-gh-cli", copilotGhCLIDefault,
+		"serve Copilot requests that carry no credential with this host's GitHub CLI login (gh auth token), "+
+			"so anyone who can reach the daemon acts as that GitHub user (default from "+copilotGhCLIEnv+", else off)")
+	if err := flags.Parse(args); err != nil {
+		return settings{}, err
+	}
+	if copilotGhCLIErr != nil {
+		return settings{}, copilotGhCLIErr
+	}
+	start.secret = valueOr(start.secret, getenv(secretEnv))
+	start.antigravitySecret = valueOr(start.antigravitySecret, getenv(antigravitySecretEnv))
+	return start, nil
+}
+
+// addr is the address the daemon listens on. JoinHostPort brackets an IPv6
+// host, which a plain host:port would leave ambiguous.
+func (s settings) addr() string { return net.JoinHostPort(s.host, strconv.Itoa(s.port)) }
+
+func valueOr(value, fallback string) string {
+	if value != "" {
+		return value
 	}
 	return fallback
 }
@@ -170,8 +201,8 @@ const copilotGhCLIEnv = "LLMGW_EXTENSION_COPILOT_GH_CLI"
 // and false when it is unset or empty. Any other value is an error rather
 // than false, so a mistyped setting cannot quietly leave a feature in the
 // state its operator meant to change.
-func boolFromEnv(name string) (bool, error) {
-	switch value := os.Getenv(name); value {
+func boolFromEnv(getenv func(string) string, name string) (bool, error) {
+	switch value := getenv(name); value {
 	case "", "false", "0":
 		return false, nil
 	case "true", "1":

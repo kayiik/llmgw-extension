@@ -305,6 +305,40 @@ func TestServerRefusesAWrongSecret(t *testing.T) {
 	}
 }
 
+// Every refusal the daemon answers before a provider runs is a JSON body,
+// labelled as JSON: an unknown provider or route, and a wrong method.
+func TestServerRefusesInJSON(t *testing.T) {
+	daemon := server.NewServer("")
+	daemon.Register(&fakeVertical{})
+	httpServer := httptest.NewServer(daemon.Handler())
+	defer httpServer.Close()
+	for _, refusal := range []struct {
+		method, path string
+		status       int
+		body         string
+	}{
+		{http.MethodGet, "missing/models", http.StatusNotFound, `{"error":"provider not found"}`},
+		{http.MethodPost, "info", http.StatusMethodNotAllowed, `{"error":"method not allowed"}`},
+		{http.MethodGet, "fake/unknown", http.StatusNotFound, `{"error":"action not found"}`},
+	} {
+		request, err := http.NewRequest(refusal.method, httpServer.URL+extension.PathPrefix+refusal.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := httpServer.Client().Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(response.Body)
+		response.Body.Close()
+		if response.StatusCode != refusal.status || response.Header.Get("Content-Type") != core.ContentTypeJSON ||
+			strings.TrimSpace(string(body)) != refusal.body {
+			t.Errorf("%s %s: %d, Content-Type %q, %q; want %d with %s in JSON",
+				refusal.method, refusal.path, response.StatusCode, response.Header.Get("Content-Type"), body, refusal.status, refusal.body)
+		}
+	}
+}
+
 // failingVertical fails every operation with err, or, when panics is set,
 // panics with it as a provider with a bug would.
 type failingVertical struct {
