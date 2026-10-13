@@ -482,6 +482,10 @@ type antigravityGeneration struct {
 	MaxOutputTokens int     `json:"maxOutputTokens,omitempty"`
 	Temperature     float64 `json:"temperature,omitempty"`
 	HasTemperature  bool    `json:"-"`
+	// ResponseMIMEType and ResponseJSONSchema ask for structured output, as
+	// antigravityResponseFormat maps a response_format to them.
+	ResponseMIMEType   string         `json:"responseMimeType,omitempty"`
+	ResponseJSONSchema map[string]any `json:"responseJsonSchema,omitempty"`
 }
 
 func (g antigravityGeneration) MarshalJSON() ([]byte, error) {
@@ -491,6 +495,12 @@ func (g antigravityGeneration) MarshalJSON() ([]byte, error) {
 	}
 	if g.HasTemperature {
 		value["temperature"] = g.Temperature
+	}
+	if g.ResponseMIMEType != "" {
+		value["responseMimeType"] = g.ResponseMIMEType
+	}
+	if g.ResponseJSONSchema != nil {
+		value["responseJsonSchema"] = g.ResponseJSONSchema
 	}
 	return json.Marshal(value)
 }
@@ -603,7 +613,14 @@ func mapAntigravityRequest(payload map[string]any) (antigravityRequest, error) {
 		config.Temperature = temperature
 		config.HasTemperature = true
 	}
-	if config.MaxOutputTokens > 0 || config.HasTemperature {
+	// A format Gemini cannot be asked for is left out, as the legacy adapter
+	// always left response_format out. Antigravity reports such a format as
+	// a material loss and never hands it here.
+	if format, ok := antigravityResponseFormat(payload["response_format"]); ok {
+		config.ResponseMIMEType = format.mimeType
+		config.ResponseJSONSchema = format.schema
+	}
+	if config.MaxOutputTokens > 0 || config.HasTemperature || config.ResponseMIMEType != "" {
 		request.GenerationConfig = config
 	}
 	return request, nil

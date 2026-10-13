@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -127,8 +129,10 @@ func withoutRequestID(call antigravityCall) antigravityCall {
 }
 
 // A Chat request must reach Cloud Code Assist exactly as the gateway sends
-// it through the legacy adapter, headers included. The number in the tool
-// schema pins float64 decoding, and the extra fields the gateway's policy.
+// it through the legacy adapter, headers included, but for the
+// response_format the gateway never hands that adapter: Antigravity asks
+// Gemini for its JSON besides. The number in the tool schema pins float64
+// decoding, and the extra fields the gateway's policy.
 func TestAntigravitySendsWhatTheGatewaySends(t *testing.T) {
 	t.Parallel()
 	const chat = `{"model":"gemini-fixture","stream":false,"max_tokens":64,"temperature":0.2,"top_p":0.9,"stop":["END"],` +
@@ -154,8 +158,13 @@ func TestAntigravitySendsWhatTheGatewaySends(t *testing.T) {
 	if len(sent) != 2 || sent[0].path != "/v1internal:streamGenerateContent?alt=sse" {
 		t.Fatalf("upstream = %+v", sent)
 	}
-	if fromLegacy, fromAntigravity := withoutRequestID(sent[0]), withoutRequestID(sent[1]); !reflect.DeepEqual(fromAntigravity, fromLegacy) {
-		t.Fatalf("Antigravity request drifted from the gateway's:\n got %+v\nwant %+v", fromAntigravity, fromLegacy)
+	const structured = `"responseMimeType":"application/json",`
+	want := withoutRequestID(sent[0])
+	want.body = strings.Replace(want.body, `"generationConfig":{"maxOutputTokens":64,`, `"generationConfig":{"maxOutputTokens":64,`+structured, 1)
+	length, _ := strconv.Atoi(want.header.Get("Content-Length"))
+	want.header.Set("Content-Length", strconv.Itoa(length+len(structured)))
+	if fromAntigravity := withoutRequestID(sent[1]); !reflect.DeepEqual(fromAntigravity, want) {
+		t.Fatalf("Antigravity request drifted from the gateway's:\n got %+v\nwant %+v", fromAntigravity, want)
 	}
 	var body map[string]any
 	if json.Unmarshal(response.Body, &body) != nil || response.ContentType != core.ContentTypeJSON {
@@ -175,7 +184,7 @@ func TestAntigravitySendsWhatTheGatewaySends(t *testing.T) {
 		}
 		dropped = append(dropped, loss.Path+":"+string(loss.Severity))
 	}
-	if want := []string{"max_completion_tokens:advisory", "response_format:material", "stop:advisory", "tool_choice:advisory", "top_p:advisory"}; !slices.Equal(dropped, want) {
+	if want := []string{"max_completion_tokens:advisory", "stop:advisory", "tool_choice:advisory", "top_p:advisory"}; !slices.Equal(dropped, want) {
 		t.Fatalf("dropped = %v, want %v", dropped, want)
 	}
 }
@@ -187,4 +196,89 @@ func decodeJSONObject(t *testing.T, raw []byte) map[string]any {
 		t.Fatal(err)
 	}
 	return value
+}
+
+// Antigravity asks Gemini for structured output as Gemini CLI asks Code
+// Assist for it: JSON for a json_object or a json_schema format, and a
+// json_schema format's schema, as written, in responseJsonSchema rather
+// than as the OpenAPI subset of responseSchema. What Gemini takes no part
+// of is reported as advisory: the schema's name and description, and a
+// strict that asks for more than Gemini promises. A text format asks for
+// what Gemini does anyway, and a format Gemini cannot be asked for is still
+// dropped as a material loss. The legacy adapter shares the mapping, so it
+// sends a format it is handed alike.
+func TestAntigravitySendsResponseFormatAsGeminiStructuredOutput(t *testing.T) {
+	t.Parallel()
+	server, calls := recordingAntigravityServer(t, antigravityUpstream(t))
+	provider := newFixtureAntigravity(t, server, nil)
+	legacy := NewExperimentalAntigravityProvider(func(context.Context) (string, string, error) {
+		return "fixture-access", "fixture-project", nil
+	}, server.Client(), server.URL)
+	const schema = `{"type":"object","properties":{"ok":{"type":"boolean"},"score":{"type":"number","minimum":0.5}},` +
+		`"required":["ok"],"additionalProperties":false}`
+	dropped := func(path string, severity translate.LossSeverity, detail string) core.Loss {
+		return core.Loss{Path: path, Class: translate.LossDropped, Severity: severity, Detail: detail}
+	}
+	unmapped := []core.Loss{dropped("response_format", translate.LossMaterial, "Antigravity does not send this Chat field")}
+	for name, tc := range map[string]struct {
+		format, config string
+		losses         []core.Loss
+	}{
+		"json_object": {format: `{"type":"json_object"}`, config: `{"responseMimeType":"application/json"}`},
+		"json_schema": {
+			format: `{"type":"json_schema","json_schema":{"name":"verdict","description":"The verdict.","schema":` + schema + `,"strict":true}}`,
+			config: `{"responseMimeType":"application/json","responseJsonSchema":` + schema + `}`,
+			losses: []core.Loss{
+				dropped("response_format.json_schema.description", translate.LossAdvisory, "Gemini takes a response schema without a description"),
+				dropped("response_format.json_schema.name", translate.LossAdvisory, "Gemini takes a response schema without a name"),
+				dropped("response_format.json_schema.strict", translate.LossAdvisory, "Gemini has no strict mode for a response schema"),
+			},
+		},
+		"json_schema, not strict": {
+			format: `{"type":"json_schema","json_schema":{"schema":` + schema + `,"strict":false}}`,
+			config: `{"responseMimeType":"application/json","responseJsonSchema":` + schema + `}`,
+		},
+		"text":                       {format: `{"type":"text"}`, losses: []core.Loss{dropped("response_format", translate.LossAdvisory, "Antigravity already behaves as this value asks")}},
+		"not an object":              {format: `"json_object"`, losses: unmapped},
+		"another type":               {format: `{"type":"grammar","grammar":"root ::= \"yes\""}`, losses: unmapped},
+		"a member of no format":      {format: `{"type":"json_object","schema":{"type":"object"}}`, losses: unmapped},
+		"no json_schema":             {format: `{"type":"json_schema"}`, losses: unmapped},
+		"no schema":                  {format: `{"type":"json_schema","json_schema":{"name":"verdict"}}`, losses: unmapped},
+		"a schema not an object":     {format: `{"type":"json_schema","json_schema":{"name":"verdict","schema":true}}`, losses: unmapped},
+		"a member of no json_schema": {format: `{"type":"json_schema","json_schema":{"name":"verdict","schema":{"type":"object"},"examples":[]}}`, losses: unmapped},
+	} {
+		body := `{"messages":[{"role":"user","content":"Reply in JSON."}],"response_format":` + tc.format + `}`
+		response, err := provider.Invoke(context.Background(), antigravityChatRequest(body, fixtureAntigravityCredential("fixture-project")))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !reflect.DeepEqual(response.Losses, tc.losses) {
+			t.Errorf("%s: losses = %+v\nwant %+v", name, response.Losses, tc.losses)
+		}
+		if _, err := legacy.Complete(context.Background(), "gemini-fixture", decodeJSONObject(t, []byte(body)), nil); err != nil {
+			t.Fatalf("%s: legacy: %v", name, err)
+		}
+		sent := calls()
+		if len(sent) != 2 {
+			t.Fatalf("%s: upstream = %+v", name, sent)
+		}
+		for index, adapter := range []string{"Antigravity", "legacy"} {
+			var envelope struct {
+				Request map[string]json.RawMessage `json:"request"`
+			}
+			if err := json.Unmarshal([]byte(sent[index].body), &envelope); err != nil {
+				t.Fatal(err)
+			}
+			config, present := envelope.Request["generationConfig"]
+			if tc.config == "" {
+				if present {
+					t.Errorf("%s: %s sent generationConfig %s, want none", name, adapter, config)
+				}
+				continue
+			}
+			if !present || !reflect.DeepEqual(decodeJSONObject(t, config), decodeJSONObject(t, []byte(tc.config))) {
+				t.Errorf("%s: %s sent generationConfig %s, want %s", name, adapter, config, tc.config)
+			}
+		}
+	}
 }
