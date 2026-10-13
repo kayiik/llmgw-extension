@@ -77,14 +77,30 @@ The gateway reaches the extension at `http://extension:18888` inside the contain
 ```bash
 go build -o llmgw-extension ./cmd/llmgw-extension
 ./llmgw-extension version
+export LLMGW_EXTENSION_SECRET="$(openssl rand -hex 32)"
 ./llmgw-extension -port 18888
 ```
 
-### 2. Run the Gateway with Extension Attached
-```bash
-export LLMGW_EXTENSION_ENABLED=1
-export LLMGW_EXTENSION_URL=http://127.0.0.1:18888
-export LLMGW_EXTENSION_SECRET=changeme-shared-secret
+### 2. Add It to the Gateway
+From `llm-gateway 0.0.4`, the gateway no longer reads `LLMGW_EXTENSION_URL` or
+`LLMGW_EXTENSION_SECRET`. Add the daemon as an extension instead, in the
+gateway's console under **Providers → Extensions → Add extension**, with the
+address `http://127.0.0.1:18888` and the same secret, or with its admin API:
 
-./llmgw serve
+```bash
+curl -fsS http://127.0.0.1:8787/admin/api/extensions \
+  -H "Authorization: Bearer $LLMGW_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d "{\"name\":\"Local daemon\",\"url\":\"http://127.0.0.1:18888\",\"secret\":\"$LLMGW_EXTENSION_SECRET\"}"
 ```
+
+The gateway stores the secret encrypted, so it needs
+`LLMGW_CREDENTIAL_ENCRYPTION_KEY`. Earlier gateways read the two variables
+above instead.
+
+### GitHub Copilot and the Host's GitHub Login
+A Copilot request that carries no credential is refused. With
+`-copilot-gh-cli`, or `LLMGW_EXTENSION_COPILOT_GH_CLI=true`, the daemon answers
+it with its host's GitHub CLI login (`gh auth token`) instead, so anyone who
+can reach the daemon acts as that GitHub user. Turn it on only for a daemon
+that you alone can reach.
