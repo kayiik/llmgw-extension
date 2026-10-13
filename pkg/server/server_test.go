@@ -256,6 +256,9 @@ func TestOperationsReachTheProviderWithTheProductsTimeout(t *testing.T) {
 	}
 }
 
+// A request without the daemon's secret is refused before any route runs,
+// with 401 and a JSON body, however close its header comes to the secret.
+// The secret itself is accepted.
 func TestServerRefusesAWrongSecret(t *testing.T) {
 	daemon := server.NewServer("secret")
 	daemon.Register(&fakeVertical{})
@@ -267,6 +270,38 @@ func TestServerRefusesAWrongSecret(t *testing.T) {
 	}
 	if _, err := client.Info(context.Background()); core.ClassifyError(err).StatusCode != 401 {
 		t.Fatalf("wrong secret = %v", err)
+	}
+
+	info := func(authorization string) (*http.Response, string) {
+		t.Helper()
+		request, err := http.NewRequest(http.MethodGet, httpServer.URL+extension.PathPrefix+"info", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if authorization != "" {
+			request.Header.Set("Authorization", authorization)
+		}
+		response, err := httpServer.Client().Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response, string(body)
+	}
+	for _, authorization := range []string{"", "Bearer wrong", "Bearer secre", "Bearer secrets", "Bearer", "secret", "Basic c2VjcmV0"} {
+		response, body := info(authorization)
+		if response.StatusCode != http.StatusUnauthorized || response.Header.Get("Content-Type") != core.ContentTypeJSON ||
+			strings.TrimSpace(body) != `{"error":"unauthorized"}` || response.Header.Get("WWW-Authenticate") != "Bearer" {
+			t.Errorf("%q: %d, Content-Type %q, WWW-Authenticate %q, %q; want 401 with {\"error\":\"unauthorized\"} in JSON",
+				authorization, response.StatusCode, response.Header.Get("Content-Type"), response.Header.Get("WWW-Authenticate"), body)
+		}
+	}
+	if response, body := info("Bearer secret"); response.StatusCode != http.StatusOK {
+		t.Fatalf("the secret: %d %q", response.StatusCode, body)
 	}
 }
 
@@ -305,6 +340,48 @@ func (f failingVertical) fail() error {
 		panic(f.err)
 	}
 	return f.err
+}
+
+// namedVertical is a failingVertical under its own id.
+type namedVertical struct {
+	failingVertical
+	id string
+}
+
+func (v namedVertical) Info() extension.ProviderInfo {
+	info := v.failingVertical.Info()
+	info.ID, info.Name = v.id, v.id
+	return info
+}
+
+// info lists the providers in the order of their ids, the same on every
+// call, whatever order they were registered in.
+func TestServerListsProvidersByID(t *testing.T) {
+	registered := []string{"delta", "alpha", "foxtrot", "charlie", "echo", "bravo"}
+	daemon := server.NewServer("")
+	for _, id := range registered {
+		daemon.Register(namedVertical{id: id})
+	}
+	httpServer := httptest.NewServer(daemon.Handler())
+	defer httpServer.Close()
+	client, err := extension.NewClient(extension.Config{BaseURL: httpServer.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := slices.Sorted(slices.Values(registered))
+	for range 10 {
+		info, err := client.Info(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var listed []string
+		for _, provider := range info.Providers {
+			listed = append(listed, provider.ID)
+		}
+		if !slices.Equal(listed, want) {
+			t.Fatalf("providers = %v, want %v", listed, want)
+		}
+	}
 }
 
 // Every operation answers its failure with the status a gateway acts on: a

@@ -2,12 +2,14 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
 	"log"
 	"net/http"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -33,14 +35,18 @@ type OAuthCapable interface {
 }
 
 type Server struct {
-	secret    string
-	verticals map[string]Vertical
+	secret string
+	// authorization is the Authorization header that carries the secret.
+	authorization []byte
+	verticals     map[string]Vertical
 }
 
 func NewServer(secret string) *Server {
+	secret = strings.TrimSpace(secret)
 	return &Server{
-		secret:    strings.TrimSpace(secret),
-		verticals: make(map[string]Vertical),
+		secret:        secret,
+		authorization: []byte("Bearer " + secret),
+		verticals:     make(map[string]Vertical),
 	}
 }
 
@@ -53,18 +59,31 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/extension/v1/info", s.handleInfo)
 	mux.HandleFunc("/extension/v1/", s.handleProvider)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.secret != "" {
-			auth := r.Header.Get("Authorization")
-			expected := "Bearer " + s.secret
-			if auth != expected {
-				http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
-				return
-			}
+		if s.secret != "" && !s.authorized(r) {
+			writeUnauthorized(w)
+			return
 		}
 		answer := &answerWriter{ResponseWriter: w}
 		defer recoverInternal(answer, r)
 		mux.ServeHTTP(answer, r)
 	})
+}
+
+// authorized reports a request whose Authorization header carries the
+// secret. The comparison takes as long however many of its bytes match, so
+// its timing does not tell a caller how much of a guess was right.
+func (s *Server) authorized(r *http.Request) bool {
+	return subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), s.authorization) == 1
+}
+
+// writeUnauthorized refuses a request without the secret, with a JSON body
+// a client parses as it parses any refusal and the challenge a 401 must
+// carry.
+func writeUnauthorized(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", core.ContentTypeJSON)
+	w.Header().Set("WWW-Authenticate", "Bearer")
+	w.WriteHeader(http.StatusUnauthorized)
+	_, _ = io.WriteString(w, `{"error":"unauthorized"}`+"\n")
 }
 
 // answerWriter notes whether an answer has begun, so that a handler that
@@ -125,6 +144,9 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	for _, v := range s.verticals {
 		list = append(list, v.Info())
 	}
+	// The verticals are kept in a map, whose order changes from call to
+	// call; a gateway gets the same list every time.
+	slices.SortFunc(list, func(a, b extension.ProviderInfo) int { return strings.Compare(a.ID, b.ID) })
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(extension.InfoResponse{
 		Version:   buildinfo.Version,

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -51,9 +52,10 @@ func main() {
 	if copilotGhCLIErr != nil {
 		log.Fatal(copilotGhCLIErr)
 	}
+	addr := fmt.Sprintf("%s:%d", host, port)
 
-	if secret == "" {
-		log.Println("WARNING: running without LLMGW_EXTENSION_SECRET; loopback calls are unauthenticated")
+	if warning := secretWarning(secret, addr); warning != "" {
+		log.Println(warning)
 	}
 	if copilotGhCLI {
 		log.Println("WARNING: Copilot requests without a credential are served with this host's GitHub CLI login")
@@ -103,11 +105,7 @@ func main() {
 	}
 	srv.Register(anthropicV)
 
-	addr := fmt.Sprintf("%s:%d", host, port)
-	httpServer := &http.Server{
-		Addr:    addr,
-		Handler: srv.Handler(),
-	}
+	httpServer := newHTTPServer(addr, srv.Handler())
 
 	go func() {
 		log.Printf("llmgw-extension server listening on http://%s", addr)
@@ -127,6 +125,34 @@ func main() {
 		log.Printf("shutdown error: %v", err)
 	}
 	log.Println("llmgw-extension server stopped")
+}
+
+// newHTTPServer serves handler on addr. A caller has 10 seconds to send a
+// request's headers, and a connection left idle for two minutes is closed,
+// so neither a stalled client nor an abandoned connection is held forever.
+// Nothing bounds a request once its headers are in: a stream lasts as long
+// as its provider keeps sending, and a ReadTimeout or a WriteTimeout would
+// cut it off.
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+}
+
+// secretWarning is the warning a daemon without a shared secret logs, or
+// empty when it has one. It names the address the daemon binds, because
+// every caller that can reach that address is served: on a loopback address
+// the host's own processes, on 0.0.0.0, as in the container image, anyone
+// on the network. The server trims the secret, so blanks are no secret.
+func secretWarning(secret, addr string) string {
+	if strings.TrimSpace(secret) != "" {
+		return ""
+	}
+	return "WARNING: running without a shared secret (-secret or LLMGW_EXTENSION_SECRET); " +
+		"the daemon on " + addr + " serves any caller that can reach it, unauthenticated"
 }
 
 func envOrDefault(key, fallback string) string {
