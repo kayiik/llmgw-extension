@@ -32,7 +32,11 @@ func main() {
 		codexClientID     string
 		antigravityID     string
 		antigravitySecret string
+		copilotGhCLI      bool
 	)
+	// An unreadable value in the environment fails the start, but only once
+	// the flags are parsed, so -h still works.
+	copilotGhCLIDefault, copilotGhCLIErr := boolFromEnv(copilotGhCLIEnv)
 
 	flag.IntVar(&port, "port", 18888, "port to listen on")
 	flag.StringVar(&host, "host", "127.0.0.1", "host to bind to")
@@ -40,10 +44,19 @@ func main() {
 	flag.StringVar(&codexClientID, "codex-client-id", envOrDefault("LLMGW_OPENAI_CODEX_CLIENT_ID", "app_EMoamEEZ73f0CkXaXp7hrann"), "OpenAI Codex OAuth client ID")
 	flag.StringVar(&antigravityID, "antigravity-client-id", os.Getenv("LLMGW_GOOGLE_ANTIGRAVITY_CLIENT_ID"), "Google Antigravity OAuth client ID")
 	flag.StringVar(&antigravitySecret, "antigravity-client-secret", os.Getenv("LLMGW_GOOGLE_ANTIGRAVITY_CLIENT_SECRET"), "Google Antigravity OAuth client secret")
+	flag.BoolVar(&copilotGhCLI, "copilot-gh-cli", copilotGhCLIDefault,
+		"serve Copilot requests that carry no credential with this host's GitHub CLI login (gh auth token), "+
+			"so anyone who can reach the daemon acts as that GitHub user (default from "+copilotGhCLIEnv+", else off)")
 	flag.Parse()
+	if copilotGhCLIErr != nil {
+		log.Fatal(copilotGhCLIErr)
+	}
 
 	if secret == "" {
 		log.Println("WARNING: running without LLMGW_EXTENSION_SECRET; loopback calls are unauthenticated")
+	}
+	if copilotGhCLI {
+		log.Println("WARNING: Copilot requests without a credential are served with this host's GitHub CLI login")
 	}
 
 	srv := server.NewServer(secret)
@@ -63,7 +76,7 @@ func main() {
 	srv.Register(antigravityV)
 
 	// 3. Copilot
-	copilotV, err := providers.NewCopilotVertical(nil)
+	copilotV, err := providers.NewCopilotVertical(nil, providers.WithCopilotGhCLI(copilotGhCLI))
 	if err != nil {
 		log.Fatalf("failed to init copilot vertical: %v", err)
 	}
@@ -121,4 +134,23 @@ func envOrDefault(key, fallback string) string {
 		return val
 	}
 	return fallback
+}
+
+// copilotGhCLIEnv names the environment variable that gives -copilot-gh-cli
+// its default.
+const copilotGhCLIEnv = "LLMGW_EXTENSION_COPILOT_GH_CLI"
+
+// boolFromEnv reads the environment variable name: true or 1, false or 0,
+// and false when it is unset or empty. Any other value is an error rather
+// than false, so a mistyped setting cannot quietly leave a feature in the
+// state its operator meant to change.
+func boolFromEnv(name string) (bool, error) {
+	switch value := os.Getenv(name); value {
+	case "", "false", "0":
+		return false, nil
+	case "true", "1":
+		return true, nil
+	default:
+		return false, fmt.Errorf("%s must be true, false, 1 or 0, not %q", name, value)
+	}
 }

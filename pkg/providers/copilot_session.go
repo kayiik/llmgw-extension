@@ -14,7 +14,7 @@ import (
 )
 
 // copilotSessionMargin is how long before its expiry a session is replaced,
-// the margin llm-provider-auth applies to the sessions it caches.
+// the margin pkg/auth/copilot applies to the sessions it caches.
 const copilotSessionMargin = 60 * time.Second
 
 // copilotSessions obtains Copilot session tokens.

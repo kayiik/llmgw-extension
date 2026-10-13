@@ -29,17 +29,17 @@ const (
 // CopilotConfig configures Copilot. Auth, EditorPluginVersion and UserAgent
 // are required.
 type CopilotConfig struct {
-	// Auth is the product's llm-provider-auth Copilot client. It exchanges
-	// GitHub OAuth tokens for session tokens, and it resolves the product's
-	// own token, configured, cached or from the gh CLI, for a request that
-	// carries no credential. Every operation fails with a configuration
-	// error unless its AllowProxy setting is on.
+	// Auth is the product's Copilot client from pkg/auth/copilot. It
+	// exchanges GitHub OAuth tokens for session tokens, and it resolves the
+	// product's own token, configured, cached or from the gh CLI, for a
+	// request that carries no credential. Every operation fails with a
+	// configuration error unless its AllowProxy setting is on.
 	Auth *copilotauth.Client
 	// IntegrationID and EditorVersion identify the editor integration in the
 	// Copilot-Integration-Id and Editor-Version headers of API requests.
 	// Empty fields use the gateway's defaults, vscode-chat and vscode/1.95.3.
 	// The session exchange presents Auth's own editor identity, which the
-	// gateway leaves at llm-provider-auth's defaults.
+	// gateway leaves at pkg/auth/copilot's defaults.
 	IntegrationID string
 	EditorVersion string
 	// EditorPluginVersion and UserAgent name the product making the call, so

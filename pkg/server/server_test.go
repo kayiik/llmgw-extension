@@ -7,6 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -425,10 +428,37 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) { return f(request) }
 
+// fixtureGhToken is the token fakeGh prints as the host's GitHub CLI login.
+const fixtureGhToken = "fixture-gh-token"
+
+// fakeGh leaves nothing on PATH but a gh that prints fixtureGhToken, so a
+// test sees what the daemon does with a signed-in GitHub CLI on its host
+// without ever running the real one. It reports whether the fake ran.
+func fakeGh(t *testing.T) (ran func() bool) {
+	t.Helper()
+	dir := t.TempDir()
+	mark := filepath.Join(dir, "ran")
+	name, script := "gh", "#!/bin/sh\n: > '"+mark+"'\necho "+fixtureGhToken+"\n"
+	if runtime.GOOS == "windows" {
+		name, script = "gh.bat", "@echo off\r\ntype nul > \""+mark+"\"\r\necho "+fixtureGhToken+"\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	return func() bool {
+		_, err := os.Stat(mark)
+		return err == nil
+	}
+}
+
 // The verticals' own refusals reach a gateway as client errors, which it
 // neither repeats nor counts against the provider. Each is refused before
 // anything is sent: the verticals' HTTP client fails and counts any request.
+// The host's GitHub CLI is signed in, and still a Copilot request without a
+// credential is refused: the daemon lends no caller the host's login.
 func TestServerAnswersTheVerticalsRefusalsWithClientErrors(t *testing.T) {
+	ghRan := fakeGh(t)
 	var sent atomic.Int32
 	offline := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		sent.Add(1)
@@ -486,6 +516,7 @@ func TestServerAnswersTheVerticalsRefusalsWithClientErrors(t *testing.T) {
 		"Codex for a surface it lacks":       {"openai_codex", false, request(core.ModelSurfaceAudioSpeech, `{"input":"hi"}`, oauth), 400},
 		"Antigravity without a credential":   {"google_antigravity", false, request(core.ModelSurfaceChatCompletions, hello, nil), 401},
 		"Antigravity asked to stream":        {"google_antigravity", true, request(core.ModelSurfaceChatCompletions, hello, oauth), 400},
+		"Copilot without a credential":       {"github_copilot", false, request(core.ModelSurfaceChatCompletions, hello, nil), 401},
 		"Copilot with an API key":            {"github_copilot", false, request(core.ModelSurfaceChatCompletions, hello, apiKey), 401},
 		"Anthropic with a malformed setup token": {"anthropic_setup_token", false, request(core.ModelSurfaceMessages, `{"messages":[]}`,
 			&core.Credential{Token: "sk-ant-oat01-short", TokenType: core.TokenTypeAnthropicSetupToken}), 401},
@@ -507,5 +538,39 @@ func TestServerAnswersTheVerticalsRefusalsWithClientErrors(t *testing.T) {
 	}
 	if count := sent.Load(); count != 0 {
 		t.Fatalf("%d requests reached an upstream", count)
+	}
+	if ghRan() {
+		t.Fatal("the daemon ran gh for a request")
+	}
+}
+
+// An operator who turns the gh CLI on lends the host's GitHub login to a
+// Copilot request without a credential: the daemon exchanges that login's
+// token for a Copilot session.
+func TestServerServesCopilotWithTheHostsGitHubLoginWhenAsked(t *testing.T) {
+	ghRan := fakeGh(t)
+	var exchanged atomic.Value
+	recorder := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		exchanged.Store(request.Header.Get("Authorization"))
+		return nil, errors.New("fixture: no upstream")
+	})}
+	copilot, err := providers.NewCopilotVertical(recorder, providers.WithCopilotGhCLI(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon := server.NewServer("")
+	daemon.Register(copilot)
+	httpServer := httptest.NewServer(daemon.Handler())
+	defer httpServer.Close()
+	client, err := extension.NewClient(extension.Config{BaseURL: httpServer.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Invoke(context.Background(), "github_copilot", core.Request{
+		Surface: core.ModelSurfaceChatCompletions, Model: "fixture-model",
+		Body: []byte(`{"messages":[{"role":"user","content":"hi"}]}`), ContentType: core.ContentTypeJSON,
+	})
+	if authorization, _ := exchanged.Load().(string); !ghRan() || authorization != "token "+fixtureGhToken {
+		t.Fatalf("gh ran: %t, session exchange authorized with %q (invoke: %v); want the gh CLI's token", ghRan(), authorization, err)
 	}
 }

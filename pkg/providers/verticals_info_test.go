@@ -44,6 +44,25 @@ func TestVerticalsReportTheCredentialTheyNeed(t *testing.T) {
 	}
 }
 
+// The Copilot vertical lends the GitHub CLI login of the daemon's host to no
+// request unless its operator asks it to: with that login, anyone who can
+// reach the daemon would act as the host's GitHub user. PATH holds no gh, so
+// the test cannot run the host's own even if the default regressed.
+func TestCopilotVerticalLeavesTheHostsGitHubLoginAloneByDefault(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	for name, options := range map[string][]CopilotOption{
+		"by default": nil, "when told not to": {WithCopilotGhCLI(false)},
+	} {
+		vertical, err := NewCopilotVertical(&http.Client{}, options...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status := vertical.auth.AuthStatus(); status["use_gh_cli"] != false || status["active_source"] != nil {
+			t.Fatalf("%s: auth status = %v, want the gh CLI unused and no token of the host's", name, status)
+		}
+	}
+}
+
 func TestAntigravityManualSignInDefaultsToTheConsumerCallback(t *testing.T) {
 	vertical, err := NewAntigravityVertical("client", "secret", &http.Client{})
 	if err != nil {

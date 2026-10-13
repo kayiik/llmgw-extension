@@ -427,13 +427,35 @@ type CopilotVertical struct {
 	provider *Copilot
 }
 
-func NewCopilotVertical(client *http.Client) (*CopilotVertical, error) {
+// CopilotOption adjusts the vertical NewCopilotVertical builds.
+type CopilotOption func(*copilotOptions)
+
+type copilotOptions struct {
+	ghCLI bool
+}
+
+// WithCopilotGhCLI lets the GitHub CLI login of the daemon's host, the token
+// `gh auth token` prints, serve a Copilot request that carries no
+// credential. With it, anyone who can reach the daemon acts as that GitHub
+// user, so only an operator who means that turns it on.
+func WithCopilotGhCLI(enabled bool) CopilotOption {
+	return func(options *copilotOptions) { options.ghCLI = enabled }
+}
+
+// NewCopilotVertical returns the Copilot vertical. Unless it is built
+// WithCopilotGhCLI(true), it has no token of its own, so it refuses a
+// request that carries no credential as it refuses an unusable one.
+func NewCopilotVertical(client *http.Client, options ...CopilotOption) (*CopilotVertical, error) {
+	var settings copilotOptions
+	for _, option := range options {
+		option(&settings)
+	}
 	if client == nil {
 		client = &http.Client{Timeout: 90 * time.Second}
 	}
 	auth := copilotauth.New(copilotauth.Config{
 		HTTPClient: client,
-		UseGhCLI:   true,
+		UseGhCLI:   settings.ghCLI,
 		AllowProxy: true,
 	})
 	provider, err := NewCopilot(CopilotConfig{
