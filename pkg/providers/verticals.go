@@ -303,11 +303,14 @@ func NewAntigravityVertical(clientID, clientSecret string, client *http.Client) 
 	}, nil
 }
 
+// Info advertises Chat Completions alone. Antigravity.Invoke refuses every
+// other surface, and no route reaches its GenerateImages, so a product that
+// routed image requests here would only have them refused.
 func (v *AntigravityVertical) Info() extension.ProviderInfo {
 	return extension.ProviderInfo{
 		ID:           "google_antigravity",
 		Name:         "Google Antigravity",
-		Surfaces:     []core.ModelSurface{core.ModelSurfaceChatCompletions, core.ModelSurfaceImages},
+		Surfaces:     []core.ModelSurface{core.ModelSurfaceChatCompletions},
 		HasOAuth:     true,
 		HasRefresh:   true,
 		Credential:   extension.CredentialOAuth,
@@ -327,8 +330,14 @@ func (v *AntigravityVertical) Stream(ctx context.Context, req core.Request) (cor
 	return v.provider.Stream(ctx, req)
 }
 
+// ListModels lists Antigravity's rows narrowed to the Chat Completions the
+// daemon serves; see antigravityChatRows.
 func (v *AntigravityVertical) ListModels(ctx context.Context, cred *core.Credential) ([]core.ModelInfo, error) {
-	return v.provider.ListModels(ctx, cred)
+	models, err := v.provider.ListModels(ctx, cred)
+	if err != nil {
+		return nil, err
+	}
+	return antigravityChatRows(models), nil
 }
 
 func (v *AntigravityVertical) Refresh(ctx context.Context, record tokenstore.Record) (tokenstore.Record, error) {
