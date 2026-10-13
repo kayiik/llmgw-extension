@@ -552,10 +552,13 @@ func (d *copilotDriver) Poll(ctx context.Context, flow oauthflow.Flow) (oauthflo
 	}
 	var record tokenstore.Record
 	if pollStatus == oauthflow.PollApproved {
+		// GitHub's OAuth token does not expire; the Copilot sessions it is
+		// exchanged for do, request by request. A zero Expiry is how a
+		// token store reads no expiry, where any other time would read as
+		// an expired token.
 		record = tokenstore.Record{
 			AccessToken: res.AccessToken,
 			TokenType:   "Bearer",
-			Expiry:      time.Unix(0, 0),
 		}
 	}
 	return oauthflow.PollResult{

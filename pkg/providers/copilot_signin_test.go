@@ -52,3 +52,21 @@ func TestCopilotDevicePollEndsTheFlowOnlyAsGitHubAnswers(t *testing.T) {
 		t.Fatalf("a poll that reached nobody = %+v, want a transient error", result)
 	}
 }
+
+// The GitHub OAuth token a Copilot sign-in yields does not expire; the
+// sessions it is exchanged for do, request by request. So the record has a
+// zero Expiry, which is how a token store reads "no expiry": any other time,
+// the Unix epoch included, would read as a token that expired long ago.
+func TestCopilotDeviceSignInRecordsNoExpiry(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"fixture-oauth","token_type":"bearer","scope":"read:user"}`))
+	}))
+	defer server.Close()
+	result, err := copilotDriverFor(server.URL).Poll(context.Background(), oauthflow.Flow{Secrets: oauthflow.Secrets{DeviceCode: "fixture-device"}})
+	if err != nil || result.Status != oauthflow.PollApproved || result.Record.AccessToken != "fixture-oauth" ||
+		result.Record.TokenType != "Bearer" || !result.Record.Expiry.IsZero() {
+		t.Fatalf("poll = %+v (expiry %s), %v; want an approved record without an expiry", result, result.Record.Expiry, err)
+	}
+}
