@@ -64,6 +64,24 @@ func parseAntigravityModels(raw []byte) ([]core.ModelInfo, error) {
 	return models, nil
 }
 
+// antigravityChatRows narrows rows Antigravity lists to what the daemon
+// serves for each model: Chat Completions alone. The extension protocol has
+// no route to Antigravity's GenerateImages, and Antigravity transcribes
+// nothing, so a row names only the Chat endpoint and marks image generation
+// and transcription unsupported, whatever the rosters say. A product reads
+// a row as what the model serves through the daemon and would otherwise
+// send it image or transcription requests the daemon cannot serve.
+func antigravityChatRows(models []core.ModelInfo) []core.ModelInfo {
+	for index := range models {
+		models[index].SupportedAPIs = []string{antigravityChatEndpoint}
+		if capabilities := models[index].Capabilities; capabilities != nil {
+			capabilities.Operations.Image = core.SupportUnsupported
+			capabilities.Operations.AudioIn = core.SupportUnsupported
+		}
+	}
+	return models
+}
+
 func decodeAntigravityCatalog(raw []byte) (antigravityCatalogResponse, error) {
 	var catalog antigravityCatalogResponse
 	err := json.Unmarshal(raw, &catalog)

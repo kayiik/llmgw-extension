@@ -303,11 +303,14 @@ func NewAntigravityVertical(clientID, clientSecret string, client *http.Client) 
 	}, nil
 }
 
+// Info advertises Chat Completions alone. Antigravity.Invoke refuses every
+// other surface, and no route reaches its GenerateImages, so a product that
+// routed image requests here would only have them refused.
 func (v *AntigravityVertical) Info() extension.ProviderInfo {
 	return extension.ProviderInfo{
 		ID:           "google_antigravity",
 		Name:         "Google Antigravity",
-		Surfaces:     []core.ModelSurface{core.ModelSurfaceChatCompletions, core.ModelSurfaceImages},
+		Surfaces:     []core.ModelSurface{core.ModelSurfaceChatCompletions},
 		HasOAuth:     true,
 		HasRefresh:   true,
 		Credential:   extension.CredentialOAuth,
@@ -327,8 +330,14 @@ func (v *AntigravityVertical) Stream(ctx context.Context, req core.Request) (cor
 	return v.provider.Stream(ctx, req)
 }
 
+// ListModels lists Antigravity's rows narrowed to the Chat Completions the
+// daemon serves; see antigravityChatRows.
 func (v *AntigravityVertical) ListModels(ctx context.Context, cred *core.Credential) ([]core.ModelInfo, error) {
-	return v.provider.ListModels(ctx, cred)
+	models, err := v.provider.ListModels(ctx, cred)
+	if err != nil {
+		return nil, err
+	}
+	return antigravityChatRows(models), nil
 }
 
 func (v *AntigravityVertical) Refresh(ctx context.Context, record tokenstore.Record) (tokenstore.Record, error) {
@@ -427,13 +436,35 @@ type CopilotVertical struct {
 	provider *Copilot
 }
 
-func NewCopilotVertical(client *http.Client) (*CopilotVertical, error) {
+// CopilotOption adjusts the vertical NewCopilotVertical builds.
+type CopilotOption func(*copilotOptions)
+
+type copilotOptions struct {
+	ghCLI bool
+}
+
+// WithCopilotGhCLI lets the GitHub CLI login of the daemon's host, the token
+// `gh auth token` prints, serve a Copilot request that carries no
+// credential. With it, anyone who can reach the daemon acts as that GitHub
+// user, so only an operator who means that turns it on.
+func WithCopilotGhCLI(enabled bool) CopilotOption {
+	return func(options *copilotOptions) { options.ghCLI = enabled }
+}
+
+// NewCopilotVertical returns the Copilot vertical. Unless it is built
+// WithCopilotGhCLI(true), it has no token of its own, so it refuses a
+// request that carries no credential as it refuses an unusable one.
+func NewCopilotVertical(client *http.Client, options ...CopilotOption) (*CopilotVertical, error) {
+	var settings copilotOptions
+	for _, option := range options {
+		option(&settings)
+	}
 	if client == nil {
 		client = &http.Client{Timeout: 90 * time.Second}
 	}
 	auth := copilotauth.New(copilotauth.Config{
 		HTTPClient: client,
-		UseGhCLI:   true,
+		UseGhCLI:   settings.ghCLI,
 		AllowProxy: true,
 	})
 	provider, err := NewCopilot(CopilotConfig{
@@ -530,10 +561,13 @@ func (d *copilotDriver) Poll(ctx context.Context, flow oauthflow.Flow) (oauthflo
 	}
 	var record tokenstore.Record
 	if pollStatus == oauthflow.PollApproved {
+		// GitHub's OAuth token does not expire; the Copilot sessions it is
+		// exchanged for do, request by request. A zero Expiry is how a
+		// token store reads no expiry, where any other time would read as
+		// an expired token.
 		record = tokenstore.Record{
 			AccessToken: res.AccessToken,
 			TokenType:   "Bearer",
-			Expiry:      time.Unix(0, 0),
 		}
 	}
 	return oauthflow.PollResult{

@@ -12,17 +12,19 @@ import (
 // codexChatFields applies the gateway's Chat field policy to a Chat
 // Completions body. It returns the payload the Codex conversion takes, which
 // is the messages, the tools, the tool choice and whether tool calls run in
-// parallel, and a prompt cache key, and the fields it dropped as advisory
-// losses at their paths.
+// parallel, a response format asking for JSON, and a prompt cache key, and
+// the fields it dropped as advisory losses at their paths.
 //
 // The official Codex client sends no length or sampling hints, so
 // max_tokens, temperature, top_p, stop and every other field the Codex
 // Responses transport cannot carry are dropped rather than refused. A field
 // that changes the structure of the answer is refused, unless its value is
-// what Codex does anyway, and then it is dropped too. Fields are read in
-// order, so the refusal and the losses do not depend on map order.
+// what Codex does anyway, and then it is dropped too, or it is a
+// response_format the conversion sends as the Responses text.format. Fields
+// are read in order, so the refusal and the losses do not depend on map
+// order.
 func codexChatFields(body map[string]any) (map[string]any, []core.Loss, error) {
-	chat := make(map[string]any, 5)
+	chat := make(map[string]any, 6)
 	var losses []core.Loss
 	for _, field := range slices.Sorted(maps.Keys(body)) {
 		value := body[field]
@@ -37,6 +39,14 @@ func codexChatFields(body map[string]any) (map[string]any, []core.Loss, error) {
 			// Codex takes these over Responses as the official client
 			// sends them there.
 			if value != nil {
+				chat[field] = value
+				continue
+			}
+		case "response_format":
+			// Codex takes structured output as the Responses text.format,
+			// which the official client sends for an output schema. Any
+			// other format but text is refused below.
+			if codexTextFormat(value) {
 				chat[field] = value
 				continue
 			}
@@ -72,6 +82,15 @@ func structuralChatField(field string) bool {
 		return true
 	}
 	return false
+}
+
+// codexTextFormat reports a response_format that the Responses conversion
+// sends as text.format: a JSON object, or a JSON schema with no member but
+// those both APIs define. llm-translate decides, so Codex carries exactly
+// the formats the conversion carries, and refuses the ones it would report
+// as a material loss rather than send.
+func codexTextFormat(value any) bool {
+	return translate.ChatToResponses("", nil, map[string]any{"response_format": value}, false)["text"] != nil
 }
 
 // chatFieldDefault reports a structural field set to what Codex and

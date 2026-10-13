@@ -163,6 +163,56 @@ func (p *Copilot) streamChatOverResponses(ctx context.Context, request core.Requ
 	return &copilotFrames{frames: frames, losses: translate.NewReport(losses...).Losses}, nil
 }
 
+// copilotRefusesChat reports Copilot refusing Chat Completions for the
+// request's model: a 400 whose error code is unsupported_api_for_model. It
+// says what a catalog row that lists only Responses says, which a Copilot
+// that has not listed the catalog, as after the daemon restarts, cannot know.
+func copilotRefusesChat(response *http.Response, raw []byte) bool {
+	if response.StatusCode != http.StatusBadRequest {
+		return false
+	}
+	var envelope struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	return json.Unmarshal(raw, &envelope) == nil && envelope.Error.Code == "unsupported_api_for_model"
+}
+
+// copilotResponsesOnly is the route of a model whose catalog row lists only
+// Responses.
+func copilotResponsesOnly() copilotRoute { return copilotRoute{endpoints: []string{"/responses"}} }
+
+// invokeRefusedChat serves over Responses a Chat request Copilot refused for
+// its model, as for a model whose catalog row lists only Responses, and once
+// Responses has served it routes the model so from then on. The refusal
+// alone teaches nothing: Responses may refuse the model too. A request
+// Responses cannot carry is refused as unsupported, which permits failover.
+func (p *Copilot) invokeRefusedChat(ctx context.Context, request core.Request) (core.Response, error) {
+	chat, err := p.shapeChat(request, false, copilotResponsesOnly(), true)
+	if err != nil {
+		return core.Response{}, err
+	}
+	response, err := p.invokeChatOverResponses(ctx, request, chat)
+	if err == nil {
+		p.learnResponsesOnly(request.Model)
+	}
+	return response, err
+}
+
+// streamRefusedChat is invokeRefusedChat for a stream.
+func (p *Copilot) streamRefusedChat(ctx context.Context, request core.Request) (core.StreamIter, error) {
+	chat, err := p.shapeChat(request, true, copilotResponsesOnly(), true)
+	if err != nil {
+		return nil, err
+	}
+	stream, err := p.streamChatOverResponses(ctx, request, chat)
+	if err == nil {
+		p.learnResponsesOnly(request.Model)
+	}
+	return stream, err
+}
+
 // overResponses sends a Chat request converted to Responses, streamed or
 // not, as one complete answer. A 400 that names temperature or top_p is sent
 // once more without them, with the same session, and they are reported as

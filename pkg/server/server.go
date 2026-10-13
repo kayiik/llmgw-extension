@@ -2,12 +2,14 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
 	"log"
 	"net/http"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -33,14 +35,18 @@ type OAuthCapable interface {
 }
 
 type Server struct {
-	secret    string
-	verticals map[string]Vertical
+	secret string
+	// authorization is the Authorization header that carries the secret.
+	authorization []byte
+	verticals     map[string]Vertical
 }
 
 func NewServer(secret string) *Server {
+	secret = strings.TrimSpace(secret)
 	return &Server{
-		secret:    strings.TrimSpace(secret),
-		verticals: make(map[string]Vertical),
+		secret:        secret,
+		authorization: []byte("Bearer " + secret),
+		verticals:     make(map[string]Vertical),
 	}
 }
 
@@ -53,18 +59,40 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/extension/v1/info", s.handleInfo)
 	mux.HandleFunc("/extension/v1/", s.handleProvider)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.secret != "" {
-			auth := r.Header.Get("Authorization")
-			expected := "Bearer " + s.secret
-			if auth != expected {
-				http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
-				return
-			}
+		if s.secret != "" && !s.authorized(r) {
+			writeUnauthorized(w)
+			return
 		}
 		answer := &answerWriter{ResponseWriter: w}
 		defer recoverInternal(answer, r)
 		mux.ServeHTTP(answer, r)
 	})
+}
+
+// authorized reports a request whose Authorization header carries the
+// secret. The comparison takes as long however many of its bytes match, so
+// its timing does not tell a caller how much of a guess was right.
+func (s *Server) authorized(r *http.Request) bool {
+	return subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), s.authorization) == 1
+}
+
+// writeUnauthorized refuses a request without the secret, with a JSON body
+// a client parses as it parses any refusal and the challenge a 401 must
+// carry.
+func writeUnauthorized(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", "Bearer")
+	writeRefusal(w, http.StatusUnauthorized, "unauthorized")
+}
+
+// writeRefusal answers a request the daemon refuses before any provider
+// serves it with the JSON body {"error": message}, labelled as JSON, which
+// a client parses as it parses every other refusal.
+func writeRefusal(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", core.ContentTypeJSON)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	body, _ := json.Marshal(map[string]string{"error": message})
+	_, _ = w.Write(append(body, '\n'))
 }
 
 // answerWriter notes whether an answer has begun, so that a handler that
@@ -99,7 +127,8 @@ func (w *answerWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 // of the daemon's own. Left to net/http, the connection would drop, which a
 // gateway takes for a daemon that did not answer. An answer that has begun
 // cannot change its status, so it is cut off as net/http cuts it off, and a
-// stream that broke never looks complete.
+// stream that broke never looks complete. http.ErrAbortHandler, with which a
+// handler cuts off its own answer, is passed on and never answered.
 func recoverInternal(w *answerWriter, r *http.Request) {
 	recovered := recover()
 	if recovered == nil {
@@ -117,13 +146,16 @@ func recoverInternal(w *answerWriter, r *http.Request) {
 
 func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+		writeRefusal(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 	list := []extension.ProviderInfo{}
 	for _, v := range s.verticals {
 		list = append(list, v.Info())
 	}
+	// The verticals are kept in a map, whose order changes from call to
+	// call; a gateway gets the same list every time.
+	slices.SortFunc(list, func(a, b extension.ProviderInfo) int { return strings.Compare(a.ID, b.ID) })
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(extension.InfoResponse{
 		Version:   buildinfo.Version,
@@ -135,7 +167,7 @@ func (s *Server) handleProvider(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/extension/v1/")
 	parts := strings.Split(path, "/")
 	if len(parts) < 2 {
-		http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+		writeRefusal(w, http.StatusNotFound, "not found")
 		return
 	}
 	providerID := parts[0]
@@ -143,7 +175,7 @@ func (s *Server) handleProvider(w http.ResponseWriter, r *http.Request) {
 
 	v, ok := s.verticals[providerID]
 	if !ok {
-		http.Error(w, `{"error":"provider not found"}`, http.StatusNotFound)
+		writeRefusal(w, http.StatusNotFound, "provider not found")
 		return
 	}
 
@@ -159,13 +191,13 @@ func (s *Server) handleProvider(w http.ResponseWriter, r *http.Request) {
 	case "oauth":
 		s.handleOAuth(w, r, v, parts[2:])
 	default:
-		http.Error(w, `{"error":"action not found"}`, http.StatusNotFound)
+		writeRefusal(w, http.StatusNotFound, "action not found")
 	}
 }
 
 func (s *Server) handleModels(w http.ResponseWriter, r *http.Request, v Vertical) {
 	if r.Method != http.MethodGet {
-		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+		writeRefusal(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 	cred := extension.CredentialFromHeaders(r.Header)
@@ -187,12 +219,12 @@ func operationContext(r *http.Request) context.Context {
 
 func (s *Server) handleInvoke(w http.ResponseWriter, r *http.Request, v Vertical) {
 	if r.Method != http.MethodPost {
-		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+		writeRefusal(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		http.Error(w, `{"error":"failed to read body"}`, http.StatusBadRequest)
+		writeRefusal(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
 	req := core.Request{
@@ -219,12 +251,12 @@ func (s *Server) handleInvoke(w http.ResponseWriter, r *http.Request, v Vertical
 
 func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, v Vertical) {
 	if r.Method != http.MethodPost {
-		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+		writeRefusal(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		http.Error(w, `{"error":"failed to read body"}`, http.StatusBadRequest)
+		writeRefusal(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
 	req := core.Request{
@@ -241,6 +273,10 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, v Vertical
 	}
 	defer stream.Close()
 
+	// The gateway reads a stream's losses from the answer's headers as the
+	// stream opens, so they go out with the status line, as an invoke's do.
+	// The request's losses are known before the first frame.
+	extension.SetLossesHeader(w.Header(), core.StreamLosses(stream))
 	w.Header().Set("Content-Type", core.ContentTypeEventStream)
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -252,11 +288,19 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, v Vertical
 
 	for {
 		chunk, err := stream.Next()
+		if errors.Is(err, io.EOF) {
+			return
+		}
 		if err != nil {
-			if !errors.Is(err, io.EOF) {
-				// Stream ended with error
+			// The answer began with 200, which it cannot take back. Aborting
+			// the handler cuts the connection before the chunked body's last
+			// chunk, so the gateway reads an unexpected EOF and reports the
+			// stream broken off rather than complete. A gateway that left
+			// needs no word in the log.
+			if r.Context().Err() == nil {
+				log.Printf("llmgw-extension: stream %s broke off: %v", r.URL.Path, err)
 			}
-			break
+			panic(http.ErrAbortHandler)
 		}
 		if len(chunk) > 0 {
 			_, _ = w.Write(chunk)
@@ -269,17 +313,17 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, v Vertical
 
 func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request, v Vertical) {
 	if r.Method != http.MethodPost {
-		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+		writeRefusal(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 	refreshable, ok := v.(Refreshable)
 	if !ok {
-		http.Error(w, `{"error":"provider does not support refresh"}`, http.StatusBadRequest)
+		writeRefusal(w, http.StatusBadRequest, "provider does not support refresh")
 		return
 	}
 	var req extension.RefreshRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, `{"error":"invalid request"}`, http.StatusBadRequest)
+		writeRefusal(w, http.StatusBadRequest, "invalid request")
 		return
 	}
 	refreshed, err := refreshable.Refresh(r.Context(), req.Record)
@@ -299,12 +343,12 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request, v Vertica
 
 func (s *Server) handleOAuth(w http.ResponseWriter, r *http.Request, v Vertical, subparts []string) {
 	if len(subparts) == 0 {
-		http.Error(w, `{"error":"oauth action missing"}`, http.StatusNotFound)
+		writeRefusal(w, http.StatusNotFound, "oauth action missing")
 		return
 	}
 	oauthCapable, ok := v.(OAuthCapable)
 	if !ok {
-		http.Error(w, `{"error":"provider does not support oauth"}`, http.StatusBadRequest)
+		writeRefusal(w, http.StatusBadRequest, "provider does not support oauth")
 		return
 	}
 	driver := oauthCapable.OAuthDriver()
@@ -313,12 +357,12 @@ func (s *Server) handleOAuth(w http.ResponseWriter, r *http.Request, v Vertical,
 	switch subparts[0] {
 	case "start":
 		if r.Method != http.MethodPost {
-			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+			writeRefusal(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
 		var req extension.OAuthStartRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, `{"error":"invalid request"}`, http.StatusBadRequest)
+			writeRefusal(w, http.StatusBadRequest, "invalid request")
 			return
 		}
 		auth, err := driver.Start(r.Context(), oauthflow.StartRequest{
@@ -336,17 +380,17 @@ func (s *Server) handleOAuth(w http.ResponseWriter, r *http.Request, v Vertical,
 
 	case "poll":
 		if r.Method != http.MethodPost {
-			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+			writeRefusal(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
 		deviceDriver, ok := driver.(oauthflow.DeviceDriver)
 		if !ok {
-			http.Error(w, `{"error":"driver does not support device flow"}`, http.StatusBadRequest)
+			writeRefusal(w, http.StatusBadRequest, "driver does not support device flow")
 			return
 		}
 		var req extension.OAuthPollRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, `{"error":"invalid request"}`, http.StatusBadRequest)
+			writeRefusal(w, http.StatusBadRequest, "invalid request")
 			return
 		}
 		pollResult, err := deviceDriver.Poll(r.Context(), req.Flow)
@@ -360,17 +404,17 @@ func (s *Server) handleOAuth(w http.ResponseWriter, r *http.Request, v Vertical,
 
 	case "exchange":
 		if r.Method != http.MethodPost {
-			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+			writeRefusal(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
 		codeDriver, ok := driver.(oauthflow.CodeDriver)
 		if !ok {
-			http.Error(w, `{"error":"driver does not support code exchange"}`, http.StatusBadRequest)
+			writeRefusal(w, http.StatusBadRequest, "driver does not support code exchange")
 			return
 		}
 		var req extension.OAuthExchangeRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, `{"error":"invalid request"}`, http.StatusBadRequest)
+			writeRefusal(w, http.StatusBadRequest, "invalid request")
 			return
 		}
 		record, err := codeDriver.Exchange(r.Context(), req.Flow, req.Code)
@@ -383,7 +427,7 @@ func (s *Server) handleOAuth(w http.ResponseWriter, r *http.Request, v Vertical,
 		_ = json.NewEncoder(w).Encode(extension.OAuthExchangeResponse{Record: record})
 
 	default:
-		http.Error(w, `{"error":"unknown oauth action"}`, http.StatusNotFound)
+		writeRefusal(w, http.StatusNotFound, "unknown oauth action")
 	}
 }
 

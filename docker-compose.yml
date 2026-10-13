@@ -1,6 +1,6 @@
 services:
   gateway:
-    image: ghcr.io/kayiik/llm-gateway:0.0.3
+    image: ghcr.io/kayiik/llm-gateway:0.0.4
     container_name: llmgw
     restart: unless-stopped
     ports:
@@ -9,9 +9,11 @@ services:
     environment:
       - LLMGW_PORT=8787
       - LLMGW_HOST=0.0.0.0
-      - LLMGW_EXTENSION_ENABLED=1
-      - LLMGW_EXTENSION_URL=http://extension:18888
-      - LLMGW_EXTENSION_SECRET=${LLMGW_EXTENSION_SECRET:?LLMGW_EXTENSION_SECRET is required}
+      # The administrator key signs in to the console and the admin API, where
+      # the daemon is added as an extension; the encryption key stores its
+      # secret.
+      - LLMGW_API_KEY=${LLMGW_API_KEY:?LLMGW_API_KEY is required}
+      - LLMGW_CREDENTIAL_ENCRYPTION_KEY=${LLMGW_CREDENTIAL_ENCRYPTION_KEY:?LLMGW_CREDENTIAL_ENCRYPTION_KEY is required}
       - LLMGW_STATE_DIR=/data/state
       - LLMGW_ALLOW_UNAUTHENTICATED_API=1
     volumes:
@@ -20,7 +22,7 @@ services:
       - extension
 
   extension:
-    image: ghcr.io/kayiik/llmgw-extension:0.0.3
+    image: ghcr.io/kayiik/llmgw-extension:0.0.4
     container_name: llmgw-extension
     restart: unless-stopped
     environment:

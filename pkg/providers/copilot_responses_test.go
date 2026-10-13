@@ -251,6 +251,129 @@ func TestCopilotRefusesChatItCannotServeOverResponses(t *testing.T) {
 	}
 }
 
+// Copilot refusing Chat Completions for a model with unsupported_api_for_model
+// says what a catalog row listing only Responses says, which a daemon that has
+// not listed the catalog since it started does not know. With adaptation on,
+// the request is sent once more over Responses with the same session, streamed
+// or not, and the model is served there from then on, as a listed one is.
+// A request Responses cannot carry is refused as unsupported, which permits
+// failover. Adaptation off, or Responses refusing the model too, leaves
+// Copilot's error. None of these teaches anything.
+func TestCopilotServesOverResponsesAModelCopilotRefusesOverChat(t *testing.T) {
+	t.Parallel()
+	const (
+		asked = `{"messages":[{"role":"user","content":"Reply in JSON."}],` +
+			`"response_format":{"type":"json_schema","json_schema":{"name":"verdict","schema":{"type":"object"}}}}`
+		overChat = `{"messages":[{"content":"Reply in JSON.","role":"user"}],"model":"responses-model",` +
+			`"response_format":{"json_schema":{"name":"verdict","schema":{"type":"object"}},"type":"json_schema"},"stream":false}`
+		overResponses = `{"input":[{"content":"Reply in JSON.","role":"user"}],"model":"responses-model",` +
+			`"text":{"format":{"name":"verdict","schema":{"type":"object"},"type":"json_schema"}}}`
+		refusal = `{"error":{"message":"model \"responses-model\" is not accessible via the /chat/completions endpoint",` +
+			`"code":"unsupported_api_for_model"}}`
+	)
+	refuses := func(paths ...string) func(http.ResponseWriter, *http.Request, []byte) {
+		return func(w http.ResponseWriter, r *http.Request, _ []byte) {
+			if slices.Contains(paths, r.URL.Path) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, refusal)
+				return
+			}
+			_, _ = io.WriteString(w, copilotResponsesReply)
+		}
+	}
+	chat, both := []core.ModelSurface{core.ModelSurfaceChatCompletions}, []core.ModelSurface{core.ModelSurfaceChatCompletions, core.ModelSurfaceResponses}
+	request := copilotRequest(core.ModelSurfaceChatCompletions, "responses-model", asked, copilotCredential("caller-oauth"))
+
+	backend := newCopilotBackend(t, refuses("/api/chat/completions"))
+	provider := newFixtureCopilot(t, backend)
+	response, err := provider.Invoke(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answer struct {
+		Choices []struct {
+			Message struct{ Content string } `json:"message"`
+		} `json:"choices"`
+	}
+	if json.Unmarshal(response.Body, &answer) != nil || len(answer.Choices) != 1 || answer.Choices[0].Message.Content != "Hello from responses" {
+		t.Fatalf("answer = %s", response.Body)
+	}
+	if got := lossPaths(response.Losses); !reflect.DeepEqual(got, []string{"advisory renamed response_format"}) {
+		t.Fatalf("losses = %v, want response_format renamed", got)
+	}
+	exchanges, calls := backend.take()
+	if len(exchanges) != 1 || len(calls) != 2 || calls[0].path != "/api/chat/completions" || calls[0].body != overChat ||
+		calls[1].path != "/api/responses" || calls[1].body != overResponses {
+		t.Fatalf("exchanges = %v upstream = %+v", exchanges, calls)
+	}
+	assertCopilotHeaders(t, calls[1].header, "session-1", "application/json", false)
+	if surfaces := provider.NativeSurfaces("responses-model"); !slices.Equal(surfaces, both) {
+		t.Fatalf("surfaces = %v, want %v", surfaces, both)
+	}
+	if _, err := provider.Invoke(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	if _, calls := backend.take(); len(calls) != 1 || calls[0].path != "/api/responses" || calls[0].body != overResponses {
+		t.Fatalf("a learned model: upstream = %+v", calls)
+	}
+
+	streamed := newFixtureCopilot(t, backend)
+	stream, err := streamed.Stream(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if frames := drainCopilot(t, stream); len(frames) < 2 || frames[len(frames)-1] != "data: [DONE]\n\n" ||
+		!slices.Contains(lossPaths(core.StreamLosses(stream)), "advisory renamed response_format") {
+		t.Fatalf("frames = %q losses = %v", frames, lossPaths(core.StreamLosses(stream)))
+	}
+	_, calls = backend.take()
+	if len(calls) != 2 || calls[0].path != "/api/chat/completions" || calls[0].body != strings.Replace(overChat, `"stream":false`, `"stream":true`, 1) ||
+		calls[1].path != "/api/responses" || calls[1].body != overResponses || calls[0].authorization != calls[1].authorization {
+		t.Fatalf("stream upstream = %+v", calls)
+	}
+	if surfaces := streamed.NativeSurfaces("responses-model"); !slices.Equal(surfaces, both) {
+		t.Fatalf("stream surfaces = %v, want %v", surfaces, both)
+	}
+
+	stopped := newFixtureCopilot(t, backend)
+	_, err = stopped.Invoke(context.Background(), copilotRequest(core.ModelSurfaceChatCompletions, "responses-model",
+		`{"messages":[{"role":"user","content":"Say hello"}],"stop":["END"]}`, nil))
+	assertCopilotFailure(t, err, core.ProviderErrorUnsupported, core.ProviderErrorClassification{FailoverEligible: true})
+	if _, calls := backend.take(); len(calls) != 1 || calls[0].path != "/api/chat/completions" {
+		t.Fatalf("a request Responses cannot carry: upstream = %+v", calls)
+	}
+	if surfaces := stopped.NativeSurfaces("responses-model"); !slices.Equal(surfaces, chat) {
+		t.Fatalf("a request Responses cannot carry: surfaces = %v, want Chat alone", surfaces)
+	}
+
+	direct := request
+	direct.Body = []byte(`{"messages":[{"role":"user","content":"Reply in JSON."}],"force_api_support":false}`)
+	refusing := newCopilotBackend(t, refuses("/api/chat/completions", "/api/responses"))
+	for _, testCase := range []struct {
+		name     string
+		provider *Copilot
+		backend  *copilotBackend
+		request  core.Request
+		calls    int
+	}{
+		{"force_api_support false", newFixtureCopilot(t, backend), backend, direct, 1},
+		{"adaptation disabled", newFixtureCopilot(t, backend, func(config *CopilotConfig, _ *copilotauth.Config) { config.DisableAdaptation = true }), backend, request, 1},
+		{"refused over Responses", newFixtureCopilot(t, refusing), refusing, request, 2},
+	} {
+		_, err := testCase.provider.Invoke(context.Background(), testCase.request)
+		assertCopilotFailure(t, err, core.ProviderErrorUpstream, core.ProviderErrorClassification{StatusCode: http.StatusBadRequest})
+		_, err = testCase.provider.Stream(context.Background(), testCase.request)
+		assertCopilotFailure(t, err, core.ProviderErrorUpstream, core.ProviderErrorClassification{StatusCode: http.StatusBadRequest})
+		if _, calls := testCase.backend.take(); len(calls) != 2*testCase.calls {
+			t.Fatalf("%s: upstream = %+v", testCase.name, calls)
+		}
+		if surfaces := testCase.provider.NativeSurfaces("responses-model"); !slices.Equal(surfaces, chat) {
+			t.Fatalf("%s: surfaces = %v, want Chat alone", testCase.name, surfaces)
+		}
+	}
+}
+
 // A 400 that names a sampling parameter is sent once more without it, with
 // the same session, as the gateway retries its adapted requests.
 func TestCopilotRetriesWithoutTheSamplingParametersCopilotRejects(t *testing.T) {

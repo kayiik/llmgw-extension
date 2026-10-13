@@ -134,8 +134,80 @@ func TestCodexChatCarriesToolChoiceAndParallelToolCalls(t *testing.T) {
 	assertCodexFailure(t, err, core.ProviderErrorInvalidRequest, core.ProviderErrorClassification{})
 }
 
+// Codex takes structured output over Responses as text.format, which the
+// official client sends for an output schema. A Chat request for a JSON
+// schema or a JSON object reaches the backend as that text.format, sent and
+// streamed alike, through both provider APIs, and the conversion reports
+// the rename as advisory.
+func TestCodexChatSendsResponseFormatAsTextFormat(t *testing.T) {
+	t.Parallel()
+	bodies := make(chan map[string]any, 3)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies <- body
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, codexCompletedStream)
+	}))
+	defer server.Close()
+	provider := newFixtureCodex(t, server)
+	legacy := newFixtureCodexProvider(t, server, "Required instructions")
+	renamed := []core.Loss{{Path: "response_format", Class: translate.LossRenamed, Severity: translate.LossAdvisory, Detail: "converted to text.format"}}
+	for format, want := range map[string]map[string]any{
+		`{"type":"json_schema","json_schema":{"name":"verdict","description":"The verdict.","strict":true,` +
+			`"schema":{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}}}`: {
+			"type": "json_schema", "name": "verdict", "description": "The verdict.", "strict": true,
+			"schema": map[string]any{
+				"type": "object", "properties": map[string]any{"ok": map[string]any{"type": "boolean"}},
+				"required": []any{"ok"}, "additionalProperties": false,
+			},
+		},
+		`{"type":"json_object"}`: {"type": "json_object"},
+	} {
+		body := `{"messages":[{"role":"user","content":"Reply in JSON."}],"response_format":` + format + `}`
+		response, err := provider.Invoke(context.Background(), codexChatRequest(body))
+		if err != nil {
+			t.Fatalf("%s: %v", format, err)
+		}
+		stream, err := provider.Stream(context.Background(), codexChatRequest(body))
+		if err != nil {
+			t.Fatalf("%s: %v", format, err)
+		}
+		for {
+			if _, err := stream.Next(); err == io.EOF {
+				break
+			} else if err != nil {
+				t.Fatalf("%s: %v", format, err)
+			}
+		}
+		_ = stream.Close()
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(body), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := legacy.Complete(context.Background(), "codex-alpha-2026-09", payload, nil); err != nil {
+			t.Fatalf("%s: CodexProvider: %v", format, err)
+		}
+		for _, api := range []string{"sent", "streamed", "CodexProvider"} {
+			sent := <-bodies
+			if got := sent["text"]; !reflect.DeepEqual(got, map[string]any{"format": want}) {
+				t.Fatalf("%s %s: upstream text = %#v, want the format %#v", api, format, got, want)
+			}
+			if _, leaked := sent["response_format"]; leaked {
+				t.Fatalf("%s %s: response_format reached the Responses backend", api, format)
+			}
+		}
+		if !reflect.DeepEqual(response.Losses, renamed) || !reflect.DeepEqual(core.StreamLosses(stream), renamed) {
+			t.Fatalf("%s: losses = %+v and %+v, want %+v", format, response.Losses, core.StreamLosses(stream), renamed)
+		}
+	}
+}
+
 // The gateway refuses these rather than drop them; so does Codex, before
-// anything is sent. Another target may serve them.
+// anything is sent. Another target may serve them. A response_format is
+// among them when the conversion cannot send it as text.format: one that is
+// not an object, is of another type, lacks the json_schema object its type
+// needs, or has a member neither API defines.
 func TestCodexChatRefusesWhatTheGatewayRefuses(t *testing.T) {
 	t.Parallel()
 	var calls atomic.Int32
@@ -143,16 +215,21 @@ func TestCodexChatRefusesWhatTheGatewayRefuses(t *testing.T) {
 	defer server.Close()
 	provider := newFixtureCodex(t, server)
 	unsupported := core.ProviderErrorClassification{FailoverEligible: true}
-	for field, value := range map[string]string{
-		"response_format": `{"type":"json_schema"}`, "n": `2`, "logprobs": `true`, "top_logprobs": `3`,
-		"modalities": `["text","audio"]`, "audio": `{"voice":"fixture"}`, "prediction": `{"type":"content"}`,
-		"tools": `[{"type":"computer"}]`,
+	for _, tc := range []struct{ field, value string }{
+		{"response_format", `"json_object"`},
+		{"response_format", `{"type":"grammar","grammar":"root ::= \"yes\""}`},
+		{"response_format", `{"type":"json_schema"}`},
+		{"response_format", `{"type":"json_object","schema":{"type":"object"}}`},
+		{"response_format", `{"type":"json_schema","json_schema":{"name":"verdict","schema":{"type":"object"},"examples":[]}}`},
+		{"n", `2`}, {"logprobs", `true`}, {"top_logprobs", `3`},
+		{"modalities", `["text","audio"]`}, {"audio", `{"voice":"fixture"}`}, {"prediction", `{"type":"content"}`},
+		{"tools", `[{"type":"computer"}]`},
 	} {
-		request := codexChatRequest(`{"messages":[{"role":"user","content":"hi"}],"` + field + `":` + value + `}`)
+		request := codexChatRequest(`{"messages":[{"role":"user","content":"hi"}],"` + tc.field + `":` + tc.value + `}`)
 		_, err := provider.Invoke(context.Background(), request)
 		assertCodexFailure(t, err, core.ProviderErrorUnsupported, unsupported)
-		if field != "tools" && !strings.Contains(err.Error(), field) {
-			t.Fatalf("%s: error %q does not name the field", field, err)
+		if tc.field != "tools" && !strings.Contains(err.Error(), tc.field) {
+			t.Fatalf("%s %s: error %q does not name the field", tc.field, tc.value, err)
 		}
 		_, err = provider.Stream(context.Background(), request)
 		assertCodexFailure(t, err, core.ProviderErrorUnsupported, unsupported)

@@ -42,6 +42,7 @@ type AntigravityConfig struct {
 //
 // Chat Completions is its only surface. Antigravity maps the messages,
 // max_tokens, temperature and tools to Gemini exactly as the gateway does,
+// maps a response_format that asks for JSON to Gemini's structured output,
 // and drops every other field, reporting it in Response.Losses. Cloud Code
 // Assist always streams, and Antigravity reads the stream to its end, so
 // Invoke serves a request and Stream refuses one, as the gateway does. A

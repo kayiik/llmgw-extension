@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -91,13 +90,7 @@ func TestAntigravityCatalogLeavesAbsentCapabilityMetadataUnknown(t *testing.T) {
 }
 
 func TestAntigravityCatalogMetadataFixture(t *testing.T) {
-	raw, err := os.ReadFile("testdata/antigravity_catalog_metadata.json")
-	if err != nil {
-		if os.IsNotExist(err) {
-			t.Skip("fixture testdata/antigravity_catalog_metadata.json not found")
-		}
-		t.Fatal(err)
-	}
+	raw := readAntigravityFixture(t, "antigravity_catalog_metadata.json")
 	var catalog antigravityCatalogResponse
 	if err := json.Unmarshal(raw, &catalog); err != nil {
 		t.Fatal(err)
@@ -134,13 +127,7 @@ func TestAntigravityCatalogMetadataFixture(t *testing.T) {
 }
 
 func TestAntigravityCatalogAbsentRostersRemainUnknown(t *testing.T) {
-	raw, err := os.ReadFile("testdata/antigravity_catalog_absent_rosters.json")
-	if err != nil {
-		if os.IsNotExist(err) {
-			t.Skip("fixture testdata/antigravity_catalog_absent_rosters.json not found")
-		}
-		t.Fatal(err)
-	}
+	raw := readAntigravityFixture(t, "antigravity_catalog_absent_rosters.json")
 	var catalog antigravityCatalogResponse
 	if err := json.Unmarshal(raw, &catalog); err != nil {
 		t.Fatal(err)
@@ -333,13 +320,7 @@ func TestExperimentalAntigravityCompleteMapsOpenAIRequestAndBufferedSSE(t *testi
 
 func TestExperimentalAntigravityGenerateImagesUsesExplicitRosterCapability(t *testing.T) {
 	png := []byte("fixture-png")
-	fixture, err := os.ReadFile("testdata/antigravity_image_generation.sse")
-	if err != nil {
-		if os.IsNotExist(err) {
-			t.Skip("fixture testdata/antigravity_image_generation.sse not found")
-		}
-		t.Fatal(err)
-	}
+	fixture := readAntigravityFixture(t, "antigravity_image_generation.sse")
 	var generatedRequest map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

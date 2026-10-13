@@ -29,17 +29,17 @@ const (
 // CopilotConfig configures Copilot. Auth, EditorPluginVersion and UserAgent
 // are required.
 type CopilotConfig struct {
-	// Auth is the product's llm-provider-auth Copilot client. It exchanges
-	// GitHub OAuth tokens for session tokens, and it resolves the product's
-	// own token, configured, cached or from the gh CLI, for a request that
-	// carries no credential. Every operation fails with a configuration
-	// error unless its AllowProxy setting is on.
+	// Auth is the product's Copilot client from pkg/auth/copilot. It
+	// exchanges GitHub OAuth tokens for session tokens, and it resolves the
+	// product's own token, configured, cached or from the gh CLI, for a
+	// request that carries no credential. Every operation fails with a
+	// configuration error unless its AllowProxy setting is on.
 	Auth *copilotauth.Client
 	// IntegrationID and EditorVersion identify the editor integration in the
 	// Copilot-Integration-Id and Editor-Version headers of API requests.
 	// Empty fields use the gateway's defaults, vscode-chat and vscode/1.95.3.
 	// The session exchange presents Auth's own editor identity, which the
-	// gateway leaves at llm-provider-auth's defaults.
+	// gateway leaves at pkg/auth/copilot's defaults.
 	IntegrationID string
 	EditorVersion string
 	// EditorPluginVersion and UserAgent name the product making the call, so
@@ -56,7 +56,9 @@ type CopilotConfig struct {
 	// DisableAdaptation sends every Chat request to Chat Completions, as the
 	// gateway does when its Copilot API adaptation is off. By default a Chat
 	// request for a model whose catalog row lists only Responses is served
-	// over Responses. A request's force_api_support field overrides either.
+	// over Responses, and so is one Copilot refuses over Chat Completions as
+	// unsupported for its model. A request's force_api_support field
+	// overrides either.
 	DisableAdaptation bool
 }
 
@@ -76,6 +78,12 @@ type CopilotConfig struct {
 // whose catalog row lists a Responses endpoint, as the gateway decides, so
 // list the models first; a translation.Adapter serves Responses for the rest
 // over Chat, and Messages over Chat for all.
+//
+// A model Copilot refuses over Chat Completions with
+// unsupported_api_for_model is served over Responses too, adaptation
+// permitting, and once Responses has served it the model is routed as a row
+// listing only Responses says. So a model is served before the catalog is
+// listed, as after the daemon restarts, at the cost of one refused request.
 //
 // Copilot rejecting a session with 401 is retried once with a new session.
 // A second 401, or GitHub rejecting the OAuth token itself, fails with
@@ -247,4 +255,16 @@ func (p *Copilot) learn(models []copilotModel) {
 			endpoints: slices.Clone(model.info.SupportedAPIs), reasoningEffort: model.reasoningEffort,
 		}
 	}
+}
+
+// learnResponsesOnly keeps that Copilot serves model over Responses alone,
+// as a catalog row listing only Responses would say, once Copilot refused it
+// Chat Completions and served it Responses. What a row said about reasoning
+// efforts stays, and the next catalog that lists the model replaces it all.
+func (p *Copilot) learnResponsesOnly(model string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	route := copilotResponsesOnly()
+	route.reasoningEffort = p.routes[model].reasoningEffort
+	p.routes[model] = route
 }

@@ -175,12 +175,13 @@ func TestAntigravityListsTheGatewaysRows(t *testing.T) {
 func TestAntigravityGeneratesImagesAsTheLegacyAdapterDoes(t *testing.T) {
 	t.Parallel()
 	encoded := base64.StdEncoding.EncodeToString([]byte("fixture-png"))
+	upstream := antigravityUpstream(t)
 	server, calls := recordingAntigravityServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1internal:streamGenerateContent" {
 			_, _ = fmt.Fprintf(w, "data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":%q}}]}}],\"usageMetadata\":{\"totalTokenCount\":7}}}\n\n", encoded)
 			return
 		}
-		antigravityUpstream(t)(w, r)
+		upstream(w, r)
 	})
 	legacy := NewExperimentalAntigravityProvider(func(context.Context) (string, string, error) { return "fixture-access", "fixture-project", nil }, server.Client(), server.URL)
 	request := core.GenerateImagesRequest{Model: " gemini-fixture-image ", Prompt: "draw a fixture"}

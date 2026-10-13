@@ -7,6 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -59,9 +62,16 @@ func (f *fakeVertical) Invoke(ctx context.Context, request core.Request) (core.R
 	}, nil
 }
 
+// fakeStreamLosses are the losses of the fake vertical's streams, as a
+// provider that translated the request knows them before the first frame.
+var fakeStreamLosses = []core.Loss{
+	{Path: "stream_options", Class: "dropped", Severity: "advisory", Detail: "fixture: not carried"},
+	{Path: "n", Class: "unsupported", Severity: "material", Detail: "fixture: one choice only"},
+}
+
 func (f *fakeVertical) Stream(ctx context.Context, _ core.Request) (core.StreamIter, error) {
 	f.timeouts = append(f.timeouts, extension.TimeoutFrom(ctx))
-	return &frames{frames: []string{"data: one\n\n", "data: [DONE]\n\n"}}, nil
+	return &frames{frames: []string{"data: one\n\n", "data: [DONE]\n\n"}, losses: fakeStreamLosses}, nil
 }
 
 func (f *fakeVertical) ListModels(_ context.Context, credential *core.Credential) ([]core.ModelInfo, error) {
@@ -102,7 +112,10 @@ func (d fakeDriver) Exchange(_ context.Context, _ oauthflow.Flow, code string) (
 	return tokenstore.Record{AccessToken: "from-" + code}, nil
 }
 
-type frames struct{ frames []string }
+type frames struct {
+	frames []string
+	losses []core.Loss
+}
 
 func (f *frames) Next() ([]byte, error) {
 	if len(f.frames) == 0 {
@@ -114,6 +127,8 @@ func (f *frames) Next() ([]byte, error) {
 }
 
 func (f *frames) Close() error { return nil }
+
+func (f *frames) Losses() []core.Loss { return f.losses }
 
 func TestServerSpeaksCoresExtensionProtocol(t *testing.T) {
 	vertical := &fakeVertical{}
@@ -176,6 +191,11 @@ func TestServerSpeaksCoresExtensionProtocol(t *testing.T) {
 	if strings.Join(got, "") != "data: one\n\ndata: [DONE]\n\n" {
 		t.Fatalf("frames = %q", got)
 	}
+	// A stream's losses travel in its answer's headers, where the client
+	// reads them as the stream opens.
+	if losses := core.StreamLosses(stream); !slices.Equal(losses, fakeStreamLosses) {
+		t.Fatalf("stream losses = %+v, want %+v", losses, fakeStreamLosses)
+	}
 
 	refreshed, err := client.Refresh(ctx, "fake", tokenstore.Record{AccessToken: "access", RefreshToken: "r"})
 	if err != nil || refreshed.AccessToken != "access-2" || refreshed.RefreshToken != "r" {
@@ -236,6 +256,9 @@ func TestOperationsReachTheProviderWithTheProductsTimeout(t *testing.T) {
 	}
 }
 
+// A request without the daemon's secret is refused before any route runs,
+// with 401 and a JSON body, however close its header comes to the secret.
+// The secret itself is accepted.
 func TestServerRefusesAWrongSecret(t *testing.T) {
 	daemon := server.NewServer("secret")
 	daemon.Register(&fakeVertical{})
@@ -247,6 +270,72 @@ func TestServerRefusesAWrongSecret(t *testing.T) {
 	}
 	if _, err := client.Info(context.Background()); core.ClassifyError(err).StatusCode != 401 {
 		t.Fatalf("wrong secret = %v", err)
+	}
+
+	info := func(authorization string) (*http.Response, string) {
+		t.Helper()
+		request, err := http.NewRequest(http.MethodGet, httpServer.URL+extension.PathPrefix+"info", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if authorization != "" {
+			request.Header.Set("Authorization", authorization)
+		}
+		response, err := httpServer.Client().Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response, string(body)
+	}
+	for _, authorization := range []string{"", "Bearer wrong", "Bearer secre", "Bearer secrets", "Bearer", "secret", "Basic c2VjcmV0"} {
+		response, body := info(authorization)
+		if response.StatusCode != http.StatusUnauthorized || response.Header.Get("Content-Type") != core.ContentTypeJSON ||
+			strings.TrimSpace(body) != `{"error":"unauthorized"}` || response.Header.Get("WWW-Authenticate") != "Bearer" {
+			t.Errorf("%q: %d, Content-Type %q, WWW-Authenticate %q, %q; want 401 with {\"error\":\"unauthorized\"} in JSON",
+				authorization, response.StatusCode, response.Header.Get("Content-Type"), response.Header.Get("WWW-Authenticate"), body)
+		}
+	}
+	if response, body := info("Bearer secret"); response.StatusCode != http.StatusOK {
+		t.Fatalf("the secret: %d %q", response.StatusCode, body)
+	}
+}
+
+// Every refusal the daemon answers before a provider runs is a JSON body,
+// labelled as JSON: an unknown provider or route, and a wrong method.
+func TestServerRefusesInJSON(t *testing.T) {
+	daemon := server.NewServer("")
+	daemon.Register(&fakeVertical{})
+	httpServer := httptest.NewServer(daemon.Handler())
+	defer httpServer.Close()
+	for _, refusal := range []struct {
+		method, path string
+		status       int
+		body         string
+	}{
+		{http.MethodGet, "missing/models", http.StatusNotFound, `{"error":"provider not found"}`},
+		{http.MethodPost, "info", http.StatusMethodNotAllowed, `{"error":"method not allowed"}`},
+		{http.MethodGet, "fake/unknown", http.StatusNotFound, `{"error":"action not found"}`},
+	} {
+		request, err := http.NewRequest(refusal.method, httpServer.URL+extension.PathPrefix+refusal.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := httpServer.Client().Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(response.Body)
+		response.Body.Close()
+		if response.StatusCode != refusal.status || response.Header.Get("Content-Type") != core.ContentTypeJSON ||
+			strings.TrimSpace(string(body)) != refusal.body {
+			t.Errorf("%s %s: %d, Content-Type %q, %q; want %d with %s in JSON",
+				refusal.method, refusal.path, response.StatusCode, response.Header.Get("Content-Type"), body, refusal.status, refusal.body)
+		}
 	}
 }
 
@@ -285,6 +374,48 @@ func (f failingVertical) fail() error {
 		panic(f.err)
 	}
 	return f.err
+}
+
+// namedVertical is a failingVertical under its own id.
+type namedVertical struct {
+	failingVertical
+	id string
+}
+
+func (v namedVertical) Info() extension.ProviderInfo {
+	info := v.failingVertical.Info()
+	info.ID, info.Name = v.id, v.id
+	return info
+}
+
+// info lists the providers in the order of their ids, the same on every
+// call, whatever order they were registered in.
+func TestServerListsProvidersByID(t *testing.T) {
+	registered := []string{"delta", "alpha", "foxtrot", "charlie", "echo", "bravo"}
+	daemon := server.NewServer("")
+	for _, id := range registered {
+		daemon.Register(namedVertical{id: id})
+	}
+	httpServer := httptest.NewServer(daemon.Handler())
+	defer httpServer.Close()
+	client, err := extension.NewClient(extension.Config{BaseURL: httpServer.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := slices.Sorted(slices.Values(registered))
+	for range 10 {
+		info, err := client.Info(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var listed []string
+		for _, provider := range info.Providers {
+			listed = append(listed, provider.ID)
+		}
+		if !slices.Equal(listed, want) {
+			t.Fatalf("providers = %v, want %v", listed, want)
+		}
+	}
 }
 
 // Every operation answers its failure with the status a gateway acts on: a
@@ -378,46 +509,94 @@ func TestServerAnswersEachFailureWithItsStatus(t *testing.T) {
 	}
 }
 
-// brokenStreamVertical serves a stream that panics after its first frame.
+// brokenStreamVertical serves a stream whose first frame comes and whose
+// next fails as its failingVertical fails: with its error, or with a panic.
 type brokenStreamVertical struct{ failingVertical }
 
-func (brokenStreamVertical) Stream(context.Context, core.Request) (core.StreamIter, error) {
-	return &panickingFrames{}, nil
+func (v brokenStreamVertical) Stream(context.Context, core.Request) (core.StreamIter, error) {
+	return &brokenFrames{fail: v.fail}, nil
 }
 
-type panickingFrames struct{ sent bool }
+type brokenFrames struct {
+	sent bool
+	fail func() error
+}
 
-func (f *panickingFrames) Next() ([]byte, error) {
+func (f *brokenFrames) Next() ([]byte, error) {
 	if f.sent {
-		panic("fixture bug")
+		return nil, f.fail()
 	}
 	f.sent = true
 	return []byte("data: one\n\n"), nil
 }
 
-func (f *panickingFrames) Close() error { return nil }
+func (f *brokenFrames) Close() error { return nil }
 
-// A stream that has begun cannot take back its status, so a panic cuts it
-// off: the gateway sees the stream break, never end as if it were complete.
-func TestServerCutsOffAStreamWhoseProviderPanics(t *testing.T) {
+// A stream that has begun cannot take back its status, so one whose provider
+// fails or panics is cut off: the gateway reads the frames that came and
+// then the stream breaking off, never an end that passes for a complete
+// answer.
+func TestServerCutsOffAStreamThatBreaks(t *testing.T) {
+	for name, vertical := range map[string]brokenStreamVertical{
+		"error": {failingVertical{err: errors.New("fixture: the upstream stream broke off")}},
+		"panic": {failingVertical{err: errors.New("fixture bug"), panics: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			daemon := server.NewServer("")
+			daemon.Register(vertical)
+			httpServer := httptest.NewServer(daemon.Handler())
+			defer httpServer.Close()
+			client, err := extension.NewClient(extension.Config{BaseURL: httpServer.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			stream, err := client.Stream(context.Background(), "failing", core.Request{Surface: core.ModelSurfaceChatCompletions, Model: "model-a"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stream.Close()
+			if frame, err := stream.Next(); err != nil || string(frame) != "data: one\n\n" {
+				t.Fatalf("first frame = %q, %v", frame, err)
+			}
+			if frame, err := stream.Next(); err == nil || errors.Is(err, io.EOF) {
+				t.Fatalf("after the failure: %q, %v; want the stream broken off", frame, err)
+			}
+
+			// On the wire, the answer ends without the last chunk of its
+			// chunked body, which any HTTP client reads as an unexpected EOF.
+			request, err := http.NewRequest(http.MethodPost, httpServer.URL+extension.PathPrefix+"failing/stream", strings.NewReader(`{}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Header.Set(extension.HeaderSurface, string(core.ModelSurfaceChatCompletions))
+			request.Header.Set(extension.HeaderModel, "model-a")
+			response, err := httpServer.Client().Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(response.Body)
+			_ = response.Body.Close()
+			if response.StatusCode != http.StatusOK || string(body) != "data: one\n\n" || !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("answer = %d %q, %v; want the first frame, then an unexpected EOF", response.StatusCode, body, err)
+			}
+		})
+	}
+}
+
+// A handler that aborts with http.ErrAbortHandler before its answer began
+// gets no answer made up for it: the connection drops, as net/http drops it.
+func TestServerAnswersNoHandlerThatAborts(t *testing.T) {
 	daemon := server.NewServer("")
-	daemon.Register(brokenStreamVertical{})
+	daemon.Register(failingVertical{err: http.ErrAbortHandler, panics: true})
 	httpServer := httptest.NewServer(daemon.Handler())
 	defer httpServer.Close()
-	client, err := extension.NewClient(extension.Config{BaseURL: httpServer.URL})
+	request, err := http.NewRequest(http.MethodPost, httpServer.URL+extension.PathPrefix+"failing/invoke", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	stream, err := client.Stream(context.Background(), "failing", core.Request{Surface: core.ModelSurfaceChatCompletions, Model: "model-a"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stream.Close()
-	if frame, err := stream.Next(); err != nil || string(frame) != "data: one\n\n" {
-		t.Fatalf("first frame = %q, %v", frame, err)
-	}
-	if frame, err := stream.Next(); err == nil || errors.Is(err, io.EOF) {
-		t.Fatalf("after the panic: %q, %v; want the stream broken off", frame, err)
+	if response, err := httpServer.Client().Do(request); err == nil {
+		_ = response.Body.Close()
+		t.Fatalf("an aborted handler was answered with %d", response.StatusCode)
 	}
 }
 
@@ -425,10 +604,37 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) { return f(request) }
 
+// fixtureGhToken is the token fakeGh prints as the host's GitHub CLI login.
+const fixtureGhToken = "fixture-gh-token"
+
+// fakeGh leaves nothing on PATH but a gh that prints fixtureGhToken, so a
+// test sees what the daemon does with a signed-in GitHub CLI on its host
+// without ever running the real one. It reports whether the fake ran.
+func fakeGh(t *testing.T) (ran func() bool) {
+	t.Helper()
+	dir := t.TempDir()
+	mark := filepath.Join(dir, "ran")
+	name, script := "gh", "#!/bin/sh\n: > '"+mark+"'\necho "+fixtureGhToken+"\n"
+	if runtime.GOOS == "windows" {
+		name, script = "gh.bat", "@echo off\r\ntype nul > \""+mark+"\"\r\necho "+fixtureGhToken+"\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	return func() bool {
+		_, err := os.Stat(mark)
+		return err == nil
+	}
+}
+
 // The verticals' own refusals reach a gateway as client errors, which it
 // neither repeats nor counts against the provider. Each is refused before
 // anything is sent: the verticals' HTTP client fails and counts any request.
+// The host's GitHub CLI is signed in, and still a Copilot request without a
+// credential is refused: the daemon lends no caller the host's login.
 func TestServerAnswersTheVerticalsRefusalsWithClientErrors(t *testing.T) {
+	ghRan := fakeGh(t)
 	var sent atomic.Int32
 	offline := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		sent.Add(1)
@@ -486,6 +692,7 @@ func TestServerAnswersTheVerticalsRefusalsWithClientErrors(t *testing.T) {
 		"Codex for a surface it lacks":       {"openai_codex", false, request(core.ModelSurfaceAudioSpeech, `{"input":"hi"}`, oauth), 400},
 		"Antigravity without a credential":   {"google_antigravity", false, request(core.ModelSurfaceChatCompletions, hello, nil), 401},
 		"Antigravity asked to stream":        {"google_antigravity", true, request(core.ModelSurfaceChatCompletions, hello, oauth), 400},
+		"Copilot without a credential":       {"github_copilot", false, request(core.ModelSurfaceChatCompletions, hello, nil), 401},
 		"Copilot with an API key":            {"github_copilot", false, request(core.ModelSurfaceChatCompletions, hello, apiKey), 401},
 		"Anthropic with a malformed setup token": {"anthropic_setup_token", false, request(core.ModelSurfaceMessages, `{"messages":[]}`,
 			&core.Credential{Token: "sk-ant-oat01-short", TokenType: core.TokenTypeAnthropicSetupToken}), 401},
@@ -507,5 +714,39 @@ func TestServerAnswersTheVerticalsRefusalsWithClientErrors(t *testing.T) {
 	}
 	if count := sent.Load(); count != 0 {
 		t.Fatalf("%d requests reached an upstream", count)
+	}
+	if ghRan() {
+		t.Fatal("the daemon ran gh for a request")
+	}
+}
+
+// An operator who turns the gh CLI on lends the host's GitHub login to a
+// Copilot request without a credential: the daemon exchanges that login's
+// token for a Copilot session.
+func TestServerServesCopilotWithTheHostsGitHubLoginWhenAsked(t *testing.T) {
+	ghRan := fakeGh(t)
+	var exchanged atomic.Value
+	recorder := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		exchanged.Store(request.Header.Get("Authorization"))
+		return nil, errors.New("fixture: no upstream")
+	})}
+	copilot, err := providers.NewCopilotVertical(recorder, providers.WithCopilotGhCLI(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon := server.NewServer("")
+	daemon.Register(copilot)
+	httpServer := httptest.NewServer(daemon.Handler())
+	defer httpServer.Close()
+	client, err := extension.NewClient(extension.Config{BaseURL: httpServer.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Invoke(context.Background(), "github_copilot", core.Request{
+		Surface: core.ModelSurfaceChatCompletions, Model: "fixture-model",
+		Body: []byte(`{"messages":[{"role":"user","content":"hi"}]}`), ContentType: core.ContentTypeJSON,
+	})
+	if authorization, _ := exchanged.Load().(string); !ghRan() || authorization != "token "+fixtureGhToken {
+		t.Fatalf("gh ran: %t, session exchange authorized with %q (invoke: %v); want the gh CLI's token", ghRan(), authorization, err)
 	}
 }
