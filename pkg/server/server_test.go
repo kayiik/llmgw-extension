@@ -381,46 +381,94 @@ func TestServerAnswersEachFailureWithItsStatus(t *testing.T) {
 	}
 }
 
-// brokenStreamVertical serves a stream that panics after its first frame.
+// brokenStreamVertical serves a stream whose first frame comes and whose
+// next fails as its failingVertical fails: with its error, or with a panic.
 type brokenStreamVertical struct{ failingVertical }
 
-func (brokenStreamVertical) Stream(context.Context, core.Request) (core.StreamIter, error) {
-	return &panickingFrames{}, nil
+func (v brokenStreamVertical) Stream(context.Context, core.Request) (core.StreamIter, error) {
+	return &brokenFrames{fail: v.fail}, nil
 }
 
-type panickingFrames struct{ sent bool }
+type brokenFrames struct {
+	sent bool
+	fail func() error
+}
 
-func (f *panickingFrames) Next() ([]byte, error) {
+func (f *brokenFrames) Next() ([]byte, error) {
 	if f.sent {
-		panic("fixture bug")
+		return nil, f.fail()
 	}
 	f.sent = true
 	return []byte("data: one\n\n"), nil
 }
 
-func (f *panickingFrames) Close() error { return nil }
+func (f *brokenFrames) Close() error { return nil }
 
-// A stream that has begun cannot take back its status, so a panic cuts it
-// off: the gateway sees the stream break, never end as if it were complete.
-func TestServerCutsOffAStreamWhoseProviderPanics(t *testing.T) {
+// A stream that has begun cannot take back its status, so one whose provider
+// fails or panics is cut off: the gateway reads the frames that came and
+// then the stream breaking off, never an end that passes for a complete
+// answer.
+func TestServerCutsOffAStreamThatBreaks(t *testing.T) {
+	for name, vertical := range map[string]brokenStreamVertical{
+		"error": {failingVertical{err: errors.New("fixture: the upstream stream broke off")}},
+		"panic": {failingVertical{err: errors.New("fixture bug"), panics: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			daemon := server.NewServer("")
+			daemon.Register(vertical)
+			httpServer := httptest.NewServer(daemon.Handler())
+			defer httpServer.Close()
+			client, err := extension.NewClient(extension.Config{BaseURL: httpServer.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			stream, err := client.Stream(context.Background(), "failing", core.Request{Surface: core.ModelSurfaceChatCompletions, Model: "model-a"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stream.Close()
+			if frame, err := stream.Next(); err != nil || string(frame) != "data: one\n\n" {
+				t.Fatalf("first frame = %q, %v", frame, err)
+			}
+			if frame, err := stream.Next(); err == nil || errors.Is(err, io.EOF) {
+				t.Fatalf("after the failure: %q, %v; want the stream broken off", frame, err)
+			}
+
+			// On the wire, the answer ends without the last chunk of its
+			// chunked body, which any HTTP client reads as an unexpected EOF.
+			request, err := http.NewRequest(http.MethodPost, httpServer.URL+extension.PathPrefix+"failing/stream", strings.NewReader(`{}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Header.Set(extension.HeaderSurface, string(core.ModelSurfaceChatCompletions))
+			request.Header.Set(extension.HeaderModel, "model-a")
+			response, err := httpServer.Client().Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(response.Body)
+			_ = response.Body.Close()
+			if response.StatusCode != http.StatusOK || string(body) != "data: one\n\n" || !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("answer = %d %q, %v; want the first frame, then an unexpected EOF", response.StatusCode, body, err)
+			}
+		})
+	}
+}
+
+// A handler that aborts with http.ErrAbortHandler before its answer began
+// gets no answer made up for it: the connection drops, as net/http drops it.
+func TestServerAnswersNoHandlerThatAborts(t *testing.T) {
 	daemon := server.NewServer("")
-	daemon.Register(brokenStreamVertical{})
+	daemon.Register(failingVertical{err: http.ErrAbortHandler, panics: true})
 	httpServer := httptest.NewServer(daemon.Handler())
 	defer httpServer.Close()
-	client, err := extension.NewClient(extension.Config{BaseURL: httpServer.URL})
+	request, err := http.NewRequest(http.MethodPost, httpServer.URL+extension.PathPrefix+"failing/invoke", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	stream, err := client.Stream(context.Background(), "failing", core.Request{Surface: core.ModelSurfaceChatCompletions, Model: "model-a"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stream.Close()
-	if frame, err := stream.Next(); err != nil || string(frame) != "data: one\n\n" {
-		t.Fatalf("first frame = %q, %v", frame, err)
-	}
-	if frame, err := stream.Next(); err == nil || errors.Is(err, io.EOF) {
-		t.Fatalf("after the panic: %q, %v; want the stream broken off", frame, err)
+	if response, err := httpServer.Client().Do(request); err == nil {
+		_ = response.Body.Close()
+		t.Fatalf("an aborted handler was answered with %d", response.StatusCode)
 	}
 }
 

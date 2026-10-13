@@ -99,7 +99,8 @@ func (w *answerWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 // of the daemon's own. Left to net/http, the connection would drop, which a
 // gateway takes for a daemon that did not answer. An answer that has begun
 // cannot change its status, so it is cut off as net/http cuts it off, and a
-// stream that broke never looks complete.
+// stream that broke never looks complete. http.ErrAbortHandler, with which a
+// handler cuts off its own answer, is passed on and never answered.
 func recoverInternal(w *answerWriter, r *http.Request) {
 	recovered := recover()
 	if recovered == nil {
@@ -252,11 +253,19 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, v Vertical
 
 	for {
 		chunk, err := stream.Next()
+		if errors.Is(err, io.EOF) {
+			return
+		}
 		if err != nil {
-			if !errors.Is(err, io.EOF) {
-				// Stream ended with error
+			// The answer began with 200, which it cannot take back. Aborting
+			// the handler cuts the connection before the chunked body's last
+			// chunk, so the gateway reads an unexpected EOF and reports the
+			// stream broken off rather than complete. A gateway that left
+			// needs no word in the log.
+			if r.Context().Err() == nil {
+				log.Printf("llmgw-extension: stream %s broke off: %v", r.URL.Path, err)
 			}
-			break
+			panic(http.ErrAbortHandler)
 		}
 		if len(chunk) > 0 {
 			_, _ = w.Write(chunk)
