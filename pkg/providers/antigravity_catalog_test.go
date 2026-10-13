@@ -10,14 +10,12 @@ import (
 	core "github.com/kayiik/llmgw-core"
 )
 
+// readAntigravityFixture fails the test when the fixture is missing: a skip
+// would pass a suite whose fixtures were never committed.
 func readAntigravityFixture(t *testing.T, path ...string) []byte {
 	t.Helper()
-	p := filepath.Join(append([]string{"testdata"}, path...)...)
-	raw, err := os.ReadFile(p)
+	raw, err := os.ReadFile(filepath.Join(append([]string{"testdata"}, path...)...))
 	if err != nil {
-		if os.IsNotExist(err) {
-			t.Skipf("fixture %s not found", p)
-		}
 		t.Fatal(err)
 	}
 	return raw

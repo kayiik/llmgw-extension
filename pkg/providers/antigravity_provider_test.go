@@ -6,8 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -29,13 +27,10 @@ const antigravityFixtureStream = `data: {"response":{"candidates":[{"content":{"
 	`"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":4,"totalTokenCount":7}}}` + "\n\ndata: [DONE]\n\n"
 
 // antigravityUpstream serves a discovered project, the current catalog
-// fixture and a completion.
+// fixture and a completion. It reads the fixture when called, so call it on
+// the test's goroutine, where a missing fixture can fail the test.
 func antigravityUpstream(t *testing.T) http.HandlerFunc {
-	p := filepath.Join("testdata", "antigravity", "catalog-current.json")
-	catalog, err := os.ReadFile(p)
-	if err != nil {
-		catalog = []byte(`{"models":{"gemini-fixture":{"displayName":"Gemini"},"gemini-fixture-image":{"displayName":"Image"},"chat-model":{"displayName":"Chat","supportsImages":true}},"imageGenerationModelIds":["gemini-fixture-image"]}`)
-	}
+	catalog := readAntigravityFixture(t, "antigravity", "catalog-current.json")
 	return func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1internal:loadCodeAssist":

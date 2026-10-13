@@ -72,6 +72,9 @@ func TestCodexCatalogRejectsUnknownAmbiguousAndFabricatedIdentity(t *testing.T) 
 	}
 }
 
+// The payload is the one codexChatFields hands the conversion for the Chat
+// request of TestCodexServesChatAsTheGatewayFacadeDoes, tool choice and
+// parallel tool calls included, so both tests pin the same upstream request.
 func TestCodexCompleteUsesAuthenticatedStreamingResponses(t *testing.T) {
 	fixture := readCodexFixture(t, "response-complete.sse")
 	var request map[string]any
@@ -91,6 +94,7 @@ func TestCodexCompleteUsesAuthenticatedStreamingResponses(t *testing.T) {
 		"tools": []any{map[string]any{"type": "function", "function": map[string]any{
 			"name": "lookup", "description": "Lookup", "parameters": map[string]any{"type": "object"},
 		}}},
+		"tool_choice": "auto", "parallel_tool_calls": true,
 		"prompt_cache_key": "fixture-cache",
 	}, nil)
 	if err != nil {
@@ -556,14 +560,12 @@ func newFixtureCodexProvider(t *testing.T, server *httptest.Server, instructions
 	return provider
 }
 
+// readCodexFixture fails the test when the fixture is missing: a skip would
+// pass a suite whose fixtures were never committed.
 func readCodexFixture(t *testing.T, name string) []byte {
 	t.Helper()
-	p := filepath.Join("testdata", "codex", name)
-	data, err := os.ReadFile(p)
+	data, err := os.ReadFile(filepath.Join("testdata", "codex", name))
 	if err != nil {
-		if os.IsNotExist(err) {
-			t.Skipf("fixture %s not found", p)
-		}
 		t.Fatal(err)
 	}
 	return data

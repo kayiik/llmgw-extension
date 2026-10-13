@@ -12,14 +12,12 @@ import (
 
 var copilotDiscoveredAt = time.Date(2026, time.September, 21, 12, 0, 0, 0, time.UTC)
 
+// readCopilotFixture fails the test when the fixture is missing: a skip
+// would pass a suite whose fixtures were never committed.
 func readCopilotFixture(t *testing.T, name string) []byte {
 	t.Helper()
-	p := filepath.Join("testdata", "copilot", name)
-	data, err := os.ReadFile(p)
+	data, err := os.ReadFile(filepath.Join("testdata", "copilot", name))
 	if err != nil {
-		if os.IsNotExist(err) {
-			t.Skipf("fixture %s not found", p)
-		}
 		t.Fatal(err)
 	}
 	return data
