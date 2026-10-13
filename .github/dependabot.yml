@@ -1,0 +1,52 @@
+# Monthly version updates. Minor and patch bumps are grouped into one pull
+# request per ecosystem. Major versions are upgraded deliberately, together
+# with the code and pins that depend on them, so they are not proposed here.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
+
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
+      # Tagged by mistake while these repositories were set up, and retracted.
+      # Dependabot reads a bare Go version as a caret range (up to the next
+      # major), so each version is pinned exactly with "=".
+      - dependency-name: github.com/kayiik/llm-translate
+        versions: ["= v0.4.0", "= v0.4.1"]
+      - dependency-name: github.com/kayiik/llm-provider-auth
+        versions: ["= v1.0.1", "= v1.0.2"]
+
+  # The Go base image matches go.mod, from which the workflows set up Go, so
+  # only patch releases and digests move here.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      patch:
+        patterns: ["*"]
+        update-types: [patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major, version-update:semver-minor]
