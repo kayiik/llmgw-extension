@@ -375,7 +375,10 @@ func TestCodexRejectsUnsupportedFieldsAndRequiresInstructions(t *testing.T) {
 	for _, payload := range []map[string]any{
 		{"messages": []any{map[string]any{"role": "user", "content": "hello"}}, "temperature": 0.7},
 		{"messages": []any{map[string]any{"role": "user", "content": "hello"}}, "stop": []any{"END"}},
-		{"messages": []any{map[string]any{"role": "user", "content": "hello"}}, "response_format": map[string]any{"type": "json_object"}},
+		// A JSON object or schema is sent as text.format, so only a format
+		// the conversion cannot send is refused.
+		{"messages": []any{map[string]any{"role": "user", "content": "hello"}}, "response_format": map[string]any{"type": "json_schema"}},
+		{"messages": []any{map[string]any{"role": "user", "content": "hello"}}, "response_format": map[string]any{"type": "grammar"}},
 	} {
 		_, err = provider.Complete(context.Background(), "exact-model", payload, nil)
 		var invocation *InvocationError

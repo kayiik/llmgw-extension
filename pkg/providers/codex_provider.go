@@ -47,9 +47,11 @@ type CodexConfig struct {
 // Responses is the Codex backend's only surface, and it streams. Codex also
 // serves Chat Completions natively, converting it to Responses itself as
 // the gateway's Chat facade does: it drops the fields Codex cannot carry,
-// such as max_tokens and temperature, reports them as advisory losses, and
-// refuses a field that would change the answer's structure. A
-// translation.Adapter in front serves Messages over that Chat surface.
+// such as max_tokens and temperature, reports them as advisory losses,
+// sends a response_format asking for a JSON object or a JSON schema as the
+// Responses text.format, and refuses any other field that would change the
+// answer's structure. A translation.Adapter in front serves Messages over
+// that Chat surface.
 //
 // Each operation authenticates with the credential it is given: Token is
 // the bearer, and AccountID the ChatGPT account it acts for. A credential

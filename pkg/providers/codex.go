@@ -318,7 +318,10 @@ func (t codexTransport) chatRequest(model string, payload map[string]any) (map[s
 	for key, value := range payload {
 		switch key {
 		case "messages", "model", "stream", "prompt_cache_key", "parallel_tool_calls":
-		case "tools", "tool_choice":
+		case "tools", "tool_choice", "response_format":
+			// The conversion carries these. It sends a response_format as
+			// text.format, or reports one it cannot send as a material loss,
+			// which refuses the request below.
 			options[key] = value
 		default:
 			if value != nil {
