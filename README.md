@@ -27,23 +27,28 @@ The extension follows semantic versioning. Release tags use `vMAJOR.MINOR.PATCH`
 container tags omit the leading `v`.
 
 - Native binaries and checksums: the repository's GitHub Releases page.
-- Container: `ghcr.io/kayiik/llmgw-extension:0.0.3`.
+- Container: `ghcr.io/kayiik/llmgw-extension:0.0.4`.
 - Runtime identity: `llmgw-extension version`.
 
 The repository and container are private. Authenticate with GitHub before
 downloading either one.
 
-### Compatibility for 0.0.3
+### Compatibility for 0.0.4
 
 - `llm-gateway 0.0.1` or later; the gateway forwards the Codex OAuth client
   its operator configures, sends Codex Responses requests natively, and sends
   each provider's timeout, which this release applies to the provider;
   without one, a provider's answer may take 300 seconds to begin and pause as
   long between two reads. From `llm-gateway 0.0.2` the gateway also sends
-  GitHub Copilot a Chat Completions request's `response_format`, which this
-  release forwards, and from `llm-gateway 0.0.3` it does so for a model
-  Copilot serves over Responses too
-- `llmgw-core 0.0.2`
+  GitHub Copilot a Chat Completions request's `response_format`, and from
+  `llm-gateway 0.0.3` it does so for a model Copilot serves over Responses
+  too. From `llm-gateway 0.0.4` the gateway adds this daemon as an extension,
+  with its address and shared secret, instead of reading
+  `LLMGW_EXTENSION_URL` and `LLMGW_EXTENSION_SECRET`; sends OpenAI Codex and
+  Google Antigravity a `response_format` too, which this release sends as
+  their structured output; and marks a daemon older than this release as
+  needing an update
+- `llmgw-core 0.0.3`
 - `llm-provider-auth 0.0.1`
 - `llm-translate 0.0.2`
 

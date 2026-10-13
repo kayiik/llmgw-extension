@@ -1,7 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.0.4 — 2026-10-13
 
+- Is added to `llm-gateway 0.0.4` as an extension, with its address and
+  shared secret, in the gateway's console or admin API; that gateway no
+  longer reads `LLMGW_EXTENSION_URL` and `LLMGW_EXTENSION_SECRET`, and marks
+  a daemon older than this release as needing an update. The Compose example
+  runs gateway 0.0.4, gives it the administrator key and encryption key that
+  needs, and adds this daemon to it.
 - Stops answering a GitHub Copilot request that carries no credential with
   the daemon host's GitHub CLI login (`gh auth token`). Such a request is now
   refused, so a caller who can reach the daemon no longer acts as that GitHub
@@ -32,6 +38,7 @@
   answers every refusal in JSON, lists its providers in a stable order, names
   the bound address in the warning it logs without a secret, and no longer
   prints secrets taken from the environment in `-h`.
+- Builds on `llmgw-core 0.0.3`.
 
 ## 0.0.3 — 2026-10-12
 
