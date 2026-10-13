@@ -62,9 +62,16 @@ func (f *fakeVertical) Invoke(ctx context.Context, request core.Request) (core.R
 	}, nil
 }
 
+// fakeStreamLosses are the losses of the fake vertical's streams, as a
+// provider that translated the request knows them before the first frame.
+var fakeStreamLosses = []core.Loss{
+	{Path: "stream_options", Class: "dropped", Severity: "advisory", Detail: "fixture: not carried"},
+	{Path: "n", Class: "unsupported", Severity: "material", Detail: "fixture: one choice only"},
+}
+
 func (f *fakeVertical) Stream(ctx context.Context, _ core.Request) (core.StreamIter, error) {
 	f.timeouts = append(f.timeouts, extension.TimeoutFrom(ctx))
-	return &frames{frames: []string{"data: one\n\n", "data: [DONE]\n\n"}}, nil
+	return &frames{frames: []string{"data: one\n\n", "data: [DONE]\n\n"}, losses: fakeStreamLosses}, nil
 }
 
 func (f *fakeVertical) ListModels(_ context.Context, credential *core.Credential) ([]core.ModelInfo, error) {
@@ -105,7 +112,10 @@ func (d fakeDriver) Exchange(_ context.Context, _ oauthflow.Flow, code string) (
 	return tokenstore.Record{AccessToken: "from-" + code}, nil
 }
 
-type frames struct{ frames []string }
+type frames struct {
+	frames []string
+	losses []core.Loss
+}
 
 func (f *frames) Next() ([]byte, error) {
 	if len(f.frames) == 0 {
@@ -117,6 +127,8 @@ func (f *frames) Next() ([]byte, error) {
 }
 
 func (f *frames) Close() error { return nil }
+
+func (f *frames) Losses() []core.Loss { return f.losses }
 
 func TestServerSpeaksCoresExtensionProtocol(t *testing.T) {
 	vertical := &fakeVertical{}
@@ -178,6 +190,11 @@ func TestServerSpeaksCoresExtensionProtocol(t *testing.T) {
 	_ = stream.Close()
 	if strings.Join(got, "") != "data: one\n\ndata: [DONE]\n\n" {
 		t.Fatalf("frames = %q", got)
+	}
+	// A stream's losses travel in its answer's headers, where the client
+	// reads them as the stream opens.
+	if losses := core.StreamLosses(stream); !slices.Equal(losses, fakeStreamLosses) {
+		t.Fatalf("stream losses = %+v, want %+v", losses, fakeStreamLosses)
 	}
 
 	refreshed, err := client.Refresh(ctx, "fake", tokenstore.Record{AccessToken: "access", RefreshToken: "r"})

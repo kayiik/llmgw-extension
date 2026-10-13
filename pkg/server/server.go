@@ -242,6 +242,10 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, v Vertical
 	}
 	defer stream.Close()
 
+	// The gateway reads a stream's losses from the answer's headers as the
+	// stream opens, so they go out with the status line, as an invoke's do.
+	// The request's losses are known before the first frame.
+	extension.SetLossesHeader(w.Header(), core.StreamLosses(stream))
 	w.Header().Set("Content-Type", core.ContentTypeEventStream)
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
