@@ -55,17 +55,27 @@ The included `docker-compose.yml` runs version-pinned gateway and extension
 containers side-by-side on an internal bridge network:
 
 ```bash
-# 1. Start both services
+# 1. Start both services. Keep the three values: the gateway refuses to start
+#    with a different encryption key once it has stored a secret with it.
 export LLMGW_EXTENSION_SECRET="$(openssl rand -hex 32)"
+export LLMGW_API_KEY="$(openssl rand -hex 32)"
+export LLMGW_CREDENTIAL_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 docker login ghcr.io
 docker compose up -d
 
-# 2. Check logs
-docker compose logs -f
-
-# 3. Test gateway health (port 8787)
+# 2. Wait for the gateway (port 8787)
 curl http://localhost:8787/health
+
+# 3. Add the daemon to the gateway as an extension
+curl -fsS http://localhost:8787/admin/api/extensions \
+  -H "Authorization: Bearer $LLMGW_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d "{\"name\":\"Compose daemon\",\"url\":\"http://extension:18888\",\"secret\":\"$LLMGW_EXTENSION_SECRET\"}"
 ```
+
+Instead of step 3, you can sign in to the console at `http://localhost:8787`
+with `LLMGW_API_KEY` and use **Providers → Extensions → Add extension**, with
+the address `http://extension:18888` and the same secret.
 
 The gateway reaches the extension at `http://extension:18888` inside the container network. Only the gateway's port `8787` is published to the host.
 
