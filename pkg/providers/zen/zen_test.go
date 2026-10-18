@@ -40,14 +40,15 @@ func TestAnonymousHeaders(t *testing.T) {
 	for key, want := range map[string]string{
 		"Authorization": "Bearer public", "Content-Type": "application/json",
 		"User-Agent": AnonymousUserAgent, "x-opencode-project": "global", "x-opencode-client": "cli",
-		"x-opencode-session": "ses_1", "x-opencode-request": "msg_2",
+		"x-opencode-session": "ses_1", "x-opencode-session-id": "ses_1",
+		"x-session-affinity": "ses_1", "x-session-id": "ses_1",
 	} {
 		if got := first.Get(key); got != want {
 			t.Errorf("%s=%q, want %q", key, got, want)
 		}
 	}
-	if second.Get("x-opencode-session") != "ses_3" || second.Get("x-opencode-request") != "msg_4" {
-		t.Fatalf("request identities were reused: %v", second)
+	if second.Get("x-opencode-session") != "ses_3" || second.Get("x-opencode-session-id") != "ses_3" {
+		t.Fatalf("session identities were reused: %v", second)
 	}
 }
 
@@ -255,8 +256,7 @@ func TestCompleteNativeUsesSurfaceAndClassifiableErrors(t *testing.T) {
 		}
 		identities = append(identities, InvocationIdentity{
 			Project: r.Header.Get("x-opencode-project"), Session: r.Header.Get("x-opencode-session"),
-			Request: r.Header.Get("x-opencode-request"), Client: r.Header.Get("x-opencode-client"),
-			UserAgent: r.Header.Get("User-Agent"),
+			Client: r.Header.Get("x-opencode-client"), UserAgent: r.Header.Get("User-Agent"),
 		})
 		var payload map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
@@ -275,7 +275,7 @@ func TestCompleteNativeUsesSurfaceAndClassifiableErrors(t *testing.T) {
 	defer server.Close()
 	client := testClient(t, server.URL+"/zen/v1", server.URL+"/metadata", time.Now())
 	payload := map[string]any{"input": "hello"}
-	identity := InvocationIdentity{Project: "project", Session: "session", Request: "request", Client: "desktop", UserAgent: AnonymousUserAgent}
+	identity := InvocationIdentity{Project: "project", Session: "session", Client: "desktop", UserAgent: AnonymousUserAgent}
 	ctx := WithInvocationIdentity(context.Background(), identity)
 	result, err := client.CompleteNative(ctx, "free", core.ModelSurfaceResponses, payload)
 	if err != nil || result["id"] != "response" || payload["model"] != nil {
@@ -347,8 +347,16 @@ func TestConnectReturnsNativeProbeEvidenceAndPublication(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 				t.Fatal(err)
 			}
-			if payload["input"] != "Reply with: ok" || payload["messages"] != nil || payload["max_output_tokens"] != float64(16) || payload["tools"] != nil {
+			if payload["input"] != "Reply with: ok" || payload["messages"] != nil || payload["max_output_tokens"] != float64(16) {
 				t.Fatalf("probe payload=%+v", payload)
+			}
+			tools, _ := payload["tools"].([]any)
+			if len(tools) != 1 {
+				t.Fatalf("probe tools=%+v", payload["tools"])
+			}
+			tool, _ := tools[0].(map[string]any)
+			if tool["type"] != "function" || tool["name"] != "read" {
+				t.Fatalf("probe tools=%+v", payload["tools"])
 			}
 			_, _ = fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
 		default:

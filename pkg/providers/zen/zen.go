@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,16 +18,21 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	core "github.com/kayiik/llmgw-core"
 )
 
 const (
-	DefaultBaseURL       = "https://opencode.ai/zen/v1"
-	DefaultMetadataURL   = "https://models.dev/api.json"
-	DefaultProviderID    = "opencode_zen"
-	AnonymousUserAgent   = "opencode/1.18.31 ai-sdk/provider-utils/4.0.40 runtime/bun/1.3.14"
+	DefaultBaseURL     = "https://opencode.ai/zen/v1"
+	DefaultMetadataURL = "https://models.dev/api.json"
+	DefaultProviderID  = "opencode_zen"
+	// AnonymousUserAgent is the User-Agent of the OpenCode CLI whose requests
+	// the inference admission admits: opencode/<channel>/<version>/<client>.
+	// The channel and version are those of the release this contract was
+	// captured from; the admission has not been observed to pin either.
+	AnonymousUserAgent   = "opencode/latest/2.0.32/cli"
 	defaultResponseLimit = 10 << 20
 )
 
@@ -72,6 +76,9 @@ type invocationIdentityKey struct{}
 
 // InvocationIdentity is the logical OpenCode invocation, independent of any
 // authentication attempt. Keeping it in context makes all retries reuse it.
+//
+// Request is retained for callers; the CLI's current contract no longer sends
+// it, so ApplyInvocationHeaders does not set it.
 type InvocationIdentity struct {
 	Project, Session, Request, Client, UserAgent string
 }
@@ -126,10 +133,15 @@ func EnsureInvocationIdentity(ctx context.Context, headers http.Header) (context
 	return WithInvocationIdentity(ctx, identity), nil
 }
 
+// ApplyInvocationHeaders sets the identity headers of one invocation as the
+// CLI sends them, including the session under every name the inference
+// admission reads.
 func ApplyInvocationHeaders(header http.Header, identity InvocationIdentity) {
 	header.Set("x-opencode-project", identity.Project)
 	header.Set("x-opencode-session", identity.Session)
-	header.Set("x-opencode-request", identity.Request)
+	header.Set("x-opencode-session-id", identity.Session)
+	header.Set("x-session-affinity", identity.Session)
+	header.Set("x-session-id", identity.Session)
 	header.Set("x-opencode-client", identity.Client)
 	header.Set("User-Agent", identity.UserAgent)
 }
@@ -190,12 +202,30 @@ func endpoint(value, fallback string) (string, error) {
 	return strings.TrimRight(value, "/"), nil
 }
 
+// identifierAlphabet is the character set of an OpenCode identifier's tail.
+const identifierAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+// identifierCounter orders identifiers created in the same millisecond.
+var identifierCounter atomic.Uint64
+
+// randomID makes an identifier shaped as OpenCode's own descending identifier
+// is: the twelve hex characters of a descending 48-bit timestamp with a
+// counter, then fourteen random base62 characters. The inference admission
+// reads the session's shape, so a session must keep it.
 func randomID(prefix string) (string, error) {
-	var raw [13]byte
-	if _, err := rand.Read(raw[:]); err != nil {
+	var tail [14]byte
+	if _, err := rand.Read(tail[:]); err != nil {
 		return "", err
 	}
-	return prefix + "_" + hex.EncodeToString(raw[:]), nil
+	value := uint64(time.Now().UnixMilli())<<12 | identifierCounter.Add(1)&0xfff
+	var identifier strings.Builder
+	identifier.WriteString(prefix)
+	identifier.WriteByte('_')
+	fmt.Fprintf(&identifier, "%012x", ^value&0xffffffffffff)
+	for _, character := range tail {
+		identifier.WriteByte(identifierAlphabet[int(character)%len(identifierAlphabet)])
+	}
+	return identifier.String(), nil
 }
 
 // AnonymousHeaders returns headers for one standalone logical invocation.

@@ -112,11 +112,6 @@ func (p *Zen) invokeChat(ctx context.Context, call zenCall) (core.Response, erro
 		return core.Response{}, err
 	}
 	if call.access.anonymous {
-		// The gateway admits an anonymous completion twice: once as a
-		// completion and again as the stream it reads it from. The second
-		// admission only drops an empty tools list and a tool choice from
-		// a first turn, and the request must stay the same.
-		messages, options = zenAdmitChat(messages, options)
 		messages, options = zenAdmitChat(messages, options)
 	}
 	body, losses := zenChatBody(call.model, messages, options, call.access.anonymous)

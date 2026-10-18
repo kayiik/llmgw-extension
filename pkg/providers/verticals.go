@@ -657,14 +657,14 @@ func (v *EdgeTTSVertical) ListModels(ctx context.Context, cred *core.Credential)
 
 // ZenAnonVertical serves OpenCode Zen anonymously
 type ZenAnonVertical struct {
-	provider *Zen
+	provider *zenAnonCatalogProvider
 }
 
 func NewZenAnonVertical(client *http.Client) (*ZenAnonVertical, error) {
 	if client == nil {
 		client = &http.Client{Timeout: 90 * time.Second}
 	}
-	provider, err := NewZen(ZenConfig{
+	provider, err := newZenAnonCatalogProvider(ZenConfig{
 		ProviderID: "opencode-zen",
 		Client:     client,
 	})
@@ -677,7 +677,7 @@ func NewZenAnonVertical(client *http.Client) (*ZenAnonVertical, error) {
 func (v *ZenAnonVertical) Info() extension.ProviderInfo {
 	return extension.ProviderInfo{
 		ID:         "opencode_zen_anonymous",
-		Name:       "OpenCode Zen (Anonymous Free)",
+		Name:       "OpenCode Zen (Anonymous, Experimental)",
 		Surfaces:   []core.ModelSurface{core.ModelSurfaceChatCompletions, core.ModelSurfaceResponses},
 		HasOAuth:   false,
 		HasRefresh: false,

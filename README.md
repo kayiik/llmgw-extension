@@ -8,7 +8,7 @@ It encapsulates integrations that rely on client impersonation, undocumented ups
 2. **Google Antigravity** (`google_antigravity`): Cloud Code Assist `v1internal` API, browser OAuth, project resolution.
 3. **GitHub Copilot** (`github_copilot`): GitHub session token exchange, device flow, `vscode-chat` client emulation.
 4. **Edge TTS** (`edge_tts`): Read-aloud websocket client, SSML generation, Sec-MS-GEC signing.
-5. **OpenCode Zen Anonymous** (`opencode_zen_anonymous`): OpenCode CLI emulation (`Bearer public`, `x-opencode-*` headers, multi-turn assistant).
+5. **OpenCode Zen Anonymous** (`opencode_zen_anonymous`): experimental anonymous transport reproducing the CLI-shaped request the free tier admits. Upstream shape may drift and refusals surface as HTTP 403 `FreeTierError`. See [Zen access findings](pkg/providers/zen/ACCESS.md).
 6. **Anthropic Setup Token** (`anthropic_setup_token`): Claude Code subscription OAuth bearer tokens.
 
 ---

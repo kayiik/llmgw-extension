@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Marks anonymous OpenCode Zen as experimental and explains upstream inference
+  refusals separately from catalog discovery or extension reachability. HTTP 403
+  and safe identifier diagnostics remain intact; refusals remain terminal.
+- Restores anonymous Zen inference by sending the request shape the free tier
+  currently admits: CLI user agent, session identity headers with a structural
+  descending session ID, streaming, and a `read` function tool. Admission
+  preserves caller instructions, messages, tools, and tool choice; the read
+  tool is added only when the caller offers none, and the CLI's own title
+  request is sent unchanged. Anonymous access remains experimental and subject
+  to upstream drift. See
+  [Zen access findings](pkg/providers/zen/ACCESS.md) for the observed contract,
+  limits, key-backed migration recommendations, and protocol follow-up.
+
 ## 0.0.4 — 2026-10-13
 
 - Is added to `llm-gateway 0.0.4` as an extension, with its address and

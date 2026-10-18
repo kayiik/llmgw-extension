@@ -3,11 +3,16 @@
 Package `providers/zen` contains the reusable, storage-neutral OpenCode Zen
 anonymous admission and provider behavior.
 
+**Status:** anonymous inference is experimental. The transport reproduces the
+CLI request shape the free tier currently admits; discovery alone is catalog
+evidence, and upstream may drift back to HTTP 403 `FreeTierError`. See
+[access findings and protocol follow-up](ACCESS.md).
+
 ## Public API
 
 `providers.Zen`, the `core.Provider` for OpenCode Zen, is built on this
 package; see the module README. The methods marked deprecated below are
-superseded by it and keep working as before.
+superseded by it. Admission now preserves caller intent as described below.
 
 - `New(Config) (*Client, error)` accepts injectable HTTP transport, endpoints,
   clock, ID source, response bound, capability TTL, and user agent.
@@ -20,6 +25,7 @@ superseded by it and keep working as before.
   `core.ModelCapabilities`.
 - `(*Client).DiscoverVerified(context.Context)` (deprecated) intersects that
   snapshot with the live Zen catalog and enforces strict all-zero pricing.
+  Despite the legacy name, it does not verify inference access.
 - `(*Client).Connect(context.Context, core.ProviderConnectRequest)` implements
   `core.ProviderConnector`, performs one native-surface inference probe, and
   returns standard catalog, probe, health, and exact-target evidence.
@@ -29,19 +35,26 @@ superseded by it and keep working as before.
 - `NativeSurface(core.ModelInfo)` reads the catalog-derived Chat versus
   Responses surface without model-name heuristics.
 - `InvocationIdentity`, `WithInvocationIdentity`, and
-  `ApplyInvocationHeaders` keep project/session/request/client identity stable
-  across transport retries without coupling it to authentication.
+  `ApplyInvocationHeaders` keep project/session/client identity stable across
+  transport retries without coupling it to authentication.
 - `ClassifyChat`, `ClassifyResponses`, `AdmitChat`, and `AdmitResponses` expose
-  request classification while preserving exact caller tools and tool choice.
+  request classification and shallow payload copying. Admission preserves
+  caller instructions, messages, tools, and tool choice on every turn. For
+  ordinary requests that do not offer one, it adds a single `read` function tool
+  in the wire's shape; requests that already offer `read`, and the CLI's own
+  title prompt, pass through unchanged. Title-like prompts that are not the
+  CLI's own are shaped as ordinary, because the free tier refuses them bare.
+  No title-generator preamble is injected. Nested values remain read-only
+  shared values.
 
 The package performs no persistence, scheduling, auditing, or wire translation.
 Callers own catalog refresh policy and any evidence storage.
 
 ## Gateway migration
 
-1. Serve OpenCode Zen with `providers.Zen`, which shapes requests, admits
-   anonymous ones and reads the catalog as the gateway's OpenAI-compatible
-   transport does today.
+1. Serve OpenCode Zen with `providers.Zen`, which shapes transport fields and
+   reads catalog candidates. Admission follows the observed free-tier gate but
+   does not guarantee access; discovery is not inference.
 2. Create one invocation identity at the API boundary with
    `NewInvocationIdentity`, carry it in context with `WithInvocationIdentity`,
    and every retry of the invocation reuses it.
