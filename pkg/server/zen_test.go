@@ -71,7 +71,7 @@ func TestZenForbiddenSurvivesDaemonAndCoreClient(t *testing.T) {
 }
 
 // This is a transport proof against a loopback fake, not evidence that a real
-// Zen model accepts images. Both endpoint shapes carry their original content
+// Zen model accepts these media. Both endpoint shapes carry their original content
 // arrays and caller tools through anonymous admission, the daemon and the SDK.
 // Usage is original source JSON (including unknown details and exact integers),
 // not reconstructed counts or a new source-accounting envelope.
@@ -90,6 +90,26 @@ func TestZenUsageAndMediaSurviveDaemonAndCoreClient(t *testing.T) {
 				usageJSON = `{"input_tokens":9007199254740993,"output_tokens":7,"total_tokens":9007199254741000,"input_tokens_details":{"cached_tokens":0,"audio_tokens":null},"output_tokens_details":{"reasoning_tokens":3},"provider_detail":{"exact":9223372036854775807,"status":"source"}}`
 			}
 			original := zenFixtureJSON(t, requestBody)
+			content := original[contentKey].([]any)[0].(map[string]any)
+			parts := content["content"].([]any)
+			if surface == core.ModelSurfaceChatCompletions {
+				parts = append(parts,
+					map[string]any{"type": "input_audio", "input_audio": map[string]any{"data": "AQID", "format": "wav"}},
+					map[string]any{"type": "file", "file": map[string]any{"filename": "fixture.pdf", "file_data": "data:application/pdf;base64,BAUG"}},
+					map[string]any{"type": "file", "file": map[string]any{"filename": "fixture.mp4", "file_data": "data:video/mp4;base64,BwgJ"}},
+				)
+			} else {
+				parts = append(parts,
+					map[string]any{"type": "input_file", "filename": "fixture.pdf", "file_data": "data:application/pdf;base64,BAUG"},
+					map[string]any{"type": "input_file", "filename": "fixture.mp4", "file_data": "data:video/mp4;base64,BwgJ"},
+				)
+			}
+			content["content"] = parts
+			encoded, err := json.Marshal(original)
+			if err != nil {
+				t.Fatal(err)
+			}
+			requestBody = string(encoded)
 			for _, withUsage := range []bool{true, false} {
 				name := "usage-present"
 				if !withUsage {
