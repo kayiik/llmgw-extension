@@ -6,7 +6,7 @@
     "Accept-Encoding": "gzip",
     "Authorization": "Bearer <redacted>",
     "Chatgpt-Account-Id": "account-fixture",
-    "Content-Length": "339",
+    "Content-Length": "354",
     "Content-Type": "application/json",
     "Openai-Beta": "responses=experimental",
     "Originator": "codex_cli_rs",
@@ -35,7 +35,8 @@
       "description": "Lookup",
       "parameters": {
         "type": "object"
-      }
+      },
+      "strict": false
     }
     ],
     "tool_choice": "auto",

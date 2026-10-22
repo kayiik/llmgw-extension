@@ -4,7 +4,7 @@ Package `providers/zen` contains the reusable, storage-neutral OpenCode Zen
 anonymous admission and provider behavior.
 
 **Status:** anonymous inference is experimental. The transport reproduces the
-CLI request shape the free tier currently admits; discovery alone is catalog
+CLI request shape observed to succeed on free models; discovery alone is catalog
 evidence, and upstream may drift back to HTTP 403 `FreeTierError`. See
 [access findings and protocol follow-up](ACCESS.md).
 
@@ -27,8 +27,9 @@ superseded by it. Admission now preserves caller intent as described below.
   snapshot with the live Zen catalog and enforces strict all-zero pricing.
   Despite the legacy name, it does not verify inference access.
 - `(*Client).Connect(context.Context, core.ProviderConnectRequest)` implements
-  `core.ProviderConnector`, performs one native-surface inference probe, and
-  returns standard catalog, probe, health, and exact-target evidence.
+   `core.ProviderConnector`, probes the first candidate on its native surface
+   when the discovered catalog is nonempty, and returns standard catalog,
+   probe, health, and exact-target evidence.
 - `(*Client).CompleteNative(...)` (deprecated) sends an already
   surface-correct Chat or Responses payload with the required anonymous
   headers.
@@ -41,9 +42,12 @@ superseded by it. Admission now preserves caller intent as described below.
   request classification and shallow payload copying. Admission preserves
   caller instructions, messages, tools, and tool choice on every turn. For
   ordinary requests that do not offer one, it adds a single `read` function tool
-  in the wire's shape; requests that already offer `read`, and the CLI's own
-  title prompt, pass through unchanged. Title-like prompts that are not the
-  CLI's own are shaped as ordinary, because the free tier refuses them bare.
+   in the wire's shape. Existing `read` tools are retained; malformed tools
+   values are left unchanged for upstream validation. The title exemption
+   recognizes containment of the captured CLI instruction in a Chat
+   system/developer string or Responses instructions string, not whole-message
+   equality. Other title-like prompts receive ordinary shaping; the upstream
+   classifier's exact rule is unknown.
   No title-generator preamble is injected. Nested values remain read-only
   shared values.
 
@@ -58,17 +62,22 @@ Callers own catalog refresh policy and any evidence storage.
 2. Create one invocation identity at the API boundary with
    `NewInvocationIdentity`, carry it in context with `WithInvocationIdentity`,
    and every retry of the invocation reuses it.
-3. Persist the rows `ListModels` returns only in the gateway's existing catalog
-   store, retaining the core freshness fields, and hand `providers.Zen` a
-   lookup over them. It routes each row by the endpoints it lists; the Muse
-   prefix only routes a model the catalog lacks, as the gateway's cold
-   catalog always has.
+3. Direct `providers.NewZen` callers can supply `ZenConfig.Models` as a lookup
+   over catalog rows. The anonymous daemon vertical already binds this lookup
+   to a detached, in-memory snapshot of its last successful anonymous
+   `ListModels` result. Discovery is explicit; lookups perform no discovery.
+   Failed refreshes retain the snapshot; successful refreshes replace it.
+   External catalog persistence and freshness policy remain caller-owned.
+   Model `SupportedAPIs` records native endpoint evidence; provider
+   `NativeSurfaces` also includes a callable Chat facade over Responses and
+   must not be treated as identical native evidence. Missing rows use the
+   `muse-spark-` prefix fallback for Responses, and Chat otherwise.
 4. Register the client directly as the `core.ProviderConnector` when standard
    discovery/probe/publication evidence is desired. The generic
    `ProviderOrchestrator` adapter is intentionally not used because its fixed
    probe payload is Chat-shaped and cannot probe Responses-native models
    losslessly.
 
-Changing these admission rules changes the meaning of persisted Zen catalog
-rows. A gateway with schema-stamped catalog persistence should bump that schema
-and force one fresh discovery rather than serving older rows.
+Consumers that persist inference/admission evidence may need to invalidate it
+when admission rules change. The daemon vertical's snapshot has no persisted
+schema. A catalog refresh supplies discovery evidence, never inference success.

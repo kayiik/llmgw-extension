@@ -34,6 +34,12 @@ type OAuthCapable interface {
 	OAuthDriver() oauthflow.Driver
 }
 
+// AllowanceCapable is optional: inference and catalog implementations need not
+// collect provider allowances, and unsupported providers retain a 404 response.
+type AllowanceCapable interface {
+	Allowance(context.Context, *core.Credential) (extension.AllowanceResponse, error)
+}
+
 type Server struct {
 	secret string
 	// authorization is the Authorization header that carries the secret.
@@ -182,6 +188,8 @@ func (s *Server) handleProvider(w http.ResponseWriter, r *http.Request) {
 	switch action {
 	case "models":
 		s.handleModels(w, r, v)
+	case "allowance":
+		s.handleAllowance(w, r, v)
 	case "invoke":
 		s.handleInvoke(w, r, v)
 	case "stream":
@@ -193,6 +201,27 @@ func (s *Server) handleProvider(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeRefusal(w, http.StatusNotFound, "action not found")
 	}
+}
+
+func (s *Server) handleAllowance(w http.ResponseWriter, r *http.Request, v Vertical) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeRefusal(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	reader, ok := v.(AllowanceCapable)
+	if !ok {
+		writeRefusal(w, http.StatusNotFound, "allowance not supported")
+		return
+	}
+	result, err := reader.Allowance(r.Context(), extension.CredentialFromHeaders(r.Header))
+	if err != nil {
+		// Optional collection errors must not expose upstream/credential details
+		// or become a catalog/inference failure.
+		result = extension.AllowanceResponse{Status: "unknown"}
+	}
+	w.Header().Set("Content-Type", core.ContentTypeJSON)
+	_ = json.NewEncoder(w).Encode(result)
 }
 
 func (s *Server) handleModels(w http.ResponseWriter, r *http.Request, v Vertical) {

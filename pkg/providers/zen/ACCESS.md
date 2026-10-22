@@ -1,31 +1,31 @@
 # Zen access findings
 
 The CLI-shaped anonymous profile and ordinary-request `read`-tool injection
-are the accepted product behavior for this lane. Caller tools and content stay
+are the implemented compatibility behavior. Caller tools and content stay
 intact; title-plus-tool refusals do not authorize silently stripping tools.
 
 ## Evidence and limits
 
-Reported deployments receive HTTP 403 with identifier `type=FreeTierError` on
-Zen inference while other providers work. That diagnostic originates from the
+Zen inference can return HTTP 403 with identifier `type=FreeTierError` while
+other providers work. That diagnostic originates from the
 upstream inference response. It is distinct from the daemon's shared-secret
 401 and from a gateway client-key refusal.
 
 The anonymous wire shape was probed directly, without an API key,
 against the documented `/zen/v1` inference endpoint. Requests carrying the
-current CLI's transport identity *and* a readable file tool succeeded for free
+captured CLI transport identity *and* a readable file tool succeeded for free
 models; earlier anonymous shaping lacked both. The exact observations are
 below. They describe a moving service, not a pinned specification: the gate may
 change without notice. Keyed requests, paid models, and non-Zen routes were not
 probed.
 
-Public sources independently read during this investigation:
+Public sources consulted for those observations:
 
 - [Official documentation](https://opencode.ai/docs/zen/) describes signing in,
   adding credits, and obtaining a key for OpenCode or another coding agent. It
-  describes free models as available "on OpenCode" and now documents separate
+   described free models as available "on OpenCode" and documented separate
   `https://opencode.ai/inference/...` endpoints.
-- [Current official proxy source](https://raw.githubusercontent.com/anomalyco/opencode/dev/packages/console/app/src/lib/inference-proxy.ts)
+- [Official proxy source](https://raw.githubusercontent.com/anomalyco/opencode/dev/packages/console/app/src/lib/inference-proxy.ts)
   maps legacy `/zen/v1` routes to a new inference service. It explicitly assigns
   authentication, model availability, free-tier access, and billing to that
   service. It strips credentials for keyless requests and the `public` sentinel:
@@ -38,58 +38,53 @@ key-backed alternative. The error identifier alone does not establish a
 geographical rule, quota rule, or permanent withdrawal of anonymous service.
 A refusal seen later still means the shape described here may have drifted.
 
-## Admitted anonymous shape
+## Implemented anonymous contract
 
-Established by changing one field at a time against
-`/zen/v1/chat/completions`; every item below flipped the response between 403
-`FreeTierError` and 200 on the same free model.
+The transport in `zen.go` and admission in `admission.go` reproduce the captured
+profile; they do not guarantee that upstream still accepts it:
 
-1. `Authorization: Bearer public` (the legacy sentinel) is required.
-2. `User-Agent: opencode/latest/<version>/cli` is required.
-3. The client identity header family is required: `x-opencode-client: cli`,
+1. Transport sends `Authorization: Bearer public` (the legacy sentinel).
+2. The default user agent is the captured CLI profile defined by
+   `AnonymousUserAgent` in `zen.go`.
+3. Transport sends the client identity header family: `x-opencode-client: cli`,
    `x-opencode-project` (any non-empty value), and the invocation's session ID
    repeated in `x-opencode-session`, `x-opencode-session-id`,
    `x-session-affinity`, and `x-session-id`.
-4. The session ID must be structural: `ses_` followed by 12 lowercase hex
+4. A fresh session ID per invocation survives retries: `ses_` followed by 12 lowercase hex
    digits that decode to a descending millisecond timestamp and counter, then
-   14 base62 characters. A random `ses_`-prefixed string is refused.
-5. The body must stream (`stream: true`).
-6. The body's `tools` must contain a function tool named `read`, in the wire's
-   own shape (Chat: nested `function`; Responses: flat). Other tools may be
-   present. A minimal stub with a `path` parameter suffices.
-7. The captured CLI title request succeeded without tools; attaching either a
-   read or search tool was refused in those probes. A short title-like prompt
-   was refused bare and succeeded with read. Some mutations and section subsets
-   of the captured title prompt also succeeded bare: these observations do not
-   establish the upstream classifier's exact rule. Local admission recognizes
-   the captured title text and otherwise applies ordinary-request shaping.
+   14 base62 characters.
+5. Anonymous upstream requests stream (`stream: true`), including requests
+   whose caller expects an aggregated response.
+6. Ordinary requests get a `read` function stub in the wire's own shape (Chat:
+   nested `function`; Responses: flat) if tools are absent or a supported tools
+   array has no `read` function. Existing tools, instructions, messages and tool
+   choice are preserved. Malformed tools values are left for upstream validation.
+7. Title exemption uses containment of the captured CLI instruction in a Chat
+   system/developer string or Responses instructions string, not whole-message
+   equality. Exempt requests retain their tools unchanged. No title-generator
+   preamble is injected; the old exported preamble remains deprecated for source
+   compatibility. The extension never strips tools to bypass a refusal.
 
-Header presence, discovery, and authentication alone do not admit a request;
-the gate inspects the parsed body as well. The extension reproduces this shape
-for anonymous requests. Live success was observed on free models through the
-provider path during the investigation.
+The provider ID, credential-none contract and invocation surfaces are retained;
+the display name explicitly says **Experimental**. Registration and successful
+extension `/info` show reachability, not inference health. Anonymous refusals
+retain HTTP 403, bounded identifier diagnostics and Retry-After, with guidance
+that discovery is not access proof. Raw upstream messages are not exposed;
+keyed requests retain keyed diagnostics.
 
-## Local changes and compatibility
+### Historical upstream observations
 
-- Keep the existing provider ID, credential-none contract, and invocation
-  surfaces. Its display name now explicitly says **Experimental**. Registration
-  and successful extension `/info` show reachability, not inference health.
-- Keep 403, bounded identifier diagnostics, and Retry-After. For anonymous 403s,
-  explain that inference was refused upstream and discovery is not access proof.
-  Do not expose raw upstream messages. Keyed requests retain keyed diagnostics.
-- Anonymous admission preserves caller instructions, messages, tools, and tool
-  choice. It adds the one compatibility tool the current gate requires, and
-  only that tool, when the caller offers none and the request is not the CLI's
-  own title request; a caller's own `read` tool is left untouched. The CLI's
-  authentic title prompt is passed through untouched. A caller that attaches
-  tools to that exact prompt gets an upstream refusal, as the free tier does
-  for the CLI itself. The old exported preamble constant remains deprecated
-  for source compatibility.
-- Anonymous transport sends the CLI-shaped user agent and session identity
-  headers above, with a fresh, structurally valid session ID per invocation
-  that survives retries. The public bearer sentinel, endpoint routing, and
-  surface translation remain. No prompt trick or retry-on-refusal mechanism is
-  introduced.
+Field-by-field probes against `/zen/v1/chat/completions` on the same free model
+observed 403/200 changes for bearer sentinel, user agent, identity headers,
+structural session ID, streaming and read-tool shaping. Random `ses_` strings
+were refused. A minimal read stub with a `path` parameter sufficed. These are
+scoped observations, not ongoing verification or a pinned upstream contract.
+
+The captured title request succeeded bare; attaching read or search was refused.
+A short title-like prompt was refused bare and succeeded with read. Some
+mutations and section subsets of the captured prompt also succeeded bare, so
+the upstream classifier's exact rule remains unknown. Header presence and
+authentication alone did not establish access; the gate also inspected the body.
 
 `ListModels` intersects zero-price metadata with the live catalog. That is
 discovery evidence, not proof that any particular caller can infer. Only an
@@ -114,45 +109,33 @@ and pinned core extension client. For native Chat and Responses invoke/stream:
   terminal records. These are wire-usage assertions, not proof of independent
   source-accounting observation across an adapted facade.
 
-The fixture demonstrated float64 rounding in anonymous Responses aggregation;
-`zenFinalResponse` now uses the same number-preserving decoder as Chat. The
+`zenFinalResponse` in `pkg/providers/zen_responses.go` uses the same
+number-preserving decoder as Chat in `pkg/providers/zen_chat.go`. The
 keyed response path is unchanged. The fixture proves HTTP body preservation
 for Chat `image_url` and Responses `input_image`, not that any deployed model
 can process an image. Real model vision, document/PDF inputs, uploads, remote
 URL fetching, and translated media paths remain unproven. The read-tool
 description is not capability evidence, and the extension does not execute it.
 
-## Native declarations and remaining source-usage seam
+## Native declarations and integration requirements
 
 Protocol v1 already has provider `Surfaces`, model `SupportedAPIs` and typed
 model `Capabilities`. Keep native endpoint evidence in the model fields; do not
 add a parallel image-capability flag based on these synthetic fixtures.
 
 Zen can serve Chat as a facade over Responses, so provider-wide callable
-surfaces do not establish a model's native API. The anonymous vertical now
+surfaces do not establish a model's native API. The anonymous vertical
 binds `ZenConfig.Models` to its last successful catalog snapshot. Failed
 refreshes retain that snapshot; successful replacements remove stale entries.
 This reuses model-native `SupportedAPIs` without adding protocol fields.
 
-The coordinated core/gateway consumer uses the caller- and instance-scoped
-cached model lookup during preparation instead of a static Chat-only native
-declaration. These consumer changes require the corresponding local library
-checkpoint; the extension's existing published core dependency is unchanged.
-Neither catalog routing nor the synthetic fixtures establish model vision or
-document support.
-
-Original usage survives the native wire paths above, but protocol v1 carries
-only response bytes and losses, not an out-of-band native-usage observation.
-For Chat-over-Responses the daemon converts source usage before returning Chat;
-the gateway cannot label that returned dialect as native Chat source evidence.
-If that source observation is required, core owns the smallest additive codec
-and client consumer for its existing `SourceUsageObservation` / history types
-(API, instance/model, attempt, usage presence/details/quality and cancellation).
-Extension owns capture before conversion and daemon emission only after that
-contract is assigned. Gateway owns target attribution/accounting consumption.
-Streaming needs late/truncated usage delivery semantics, not a headers-only
-solution or accounting guessed from converted output. No new shared fields or
-transport envelope are introduced by this packet.
+Consumers must use correctly scoped model-native evidence during preparation,
+rather than assume a static Chat-only native declaration. See
+`pkg/providers/zen_catalog.go` for the extension's snapshot implementation and
+`go.mod` for its published dependency pins. Those pins alone do not reproduce
+consumer changes built with local module bindings; integration provenance must
+identify the actual source and bindings. Neither catalog routing nor these
+synthetic fixtures establish model vision or document support.
 
 ## Retry, failover, and availability
 
@@ -163,20 +146,41 @@ occurs before returning a stream. Keyed 403s are not labelled anonymous. A
 refusal therefore may terminate an ordered route, and a healthy daemon or a
 transient-only circuit cannot be relied on to suppress repeated Zen selection.
 
+### Suggested availability and migration policy (not implemented)
+
 Do not silently disable existing routes or change credential-none to a required
-key. Recommended product contract: retain anonymous as experimental/unverified
+key. A possible product contract is to retain anonymous as experimental/unverified
 until a successful scoped inference probe; mark an observed refusal unavailable
 for that target/access mode without treating the extension itself as down.
 Do not advertise anonymous Zen as production-ready on catalog evidence alone.
 If a supported anonymous access contract cannot be established, explicitly
 deprecate that vertical with migration notice. Offer a separate key-backed
 provider/configuration using the documented inference endpoints and an
-operator-supplied Zen/Console API key. `providers.Zen` accepts a real API key,
-but today's anonymous vertical advertises no credential and the current client
+operator-supplied Zen/Console API key. This is not an available separate vertical:
+`providers.Zen` accepts a real API key,
+but the anonymous vertical advertises no credential and the client
 has a single legacy base URL; simply relabelling it is not a complete migration.
 Key-backed free-tier acceptance and paid inference were not tested here.
 
-## Cross-repository protocol proposal (not implemented here)
+## Unimplemented coordinated proposals
+
+### Independent source-usage delivery
+
+Original usage survives the native wire paths above, but the extension's
+protocol v1 response carries bytes and losses, not an out-of-band native-usage
+observation. For Chat-over-Responses the daemon converts source usage before
+returning Chat; that dialect is not native Chat source evidence.
+
+A coordinated contract would assign core the additive codec and client consumer
+for source observations/history (API, instance/model, attempt, usage
+presence/details/quality and cancellation), extension capture before conversion
+and daemon emission, and gateway target attribution/accounting consumption.
+Acceptance requires native observations to survive adaptation and both invoke
+and late/truncated streaming delivery; headers alone or accounting guessed from
+converted output are insufficient. No such shared fields or transport envelope
+are implemented here.
+
+### Access-refusal reason and scoped policy
 
 The pinned core error envelope carries numeric code and message, not a normalized
 access reason. Do not make gateway policy parse `FreeTierError` out of prose or

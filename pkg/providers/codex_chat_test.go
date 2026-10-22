@@ -72,7 +72,8 @@ func TestCodexServesChatAsTheGatewayFacadeDoes(t *testing.T) {
 	assertCodexRequestFixture(t, request.request, request.body, "request-chat.json")
 	var chat struct {
 		Choices []struct {
-			Message struct {
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
 				Content   any    `json:"content"`
 				Reasoning string `json:"reasoning_content"`
 				ToolCalls []any  `json:"tool_calls"`
@@ -82,7 +83,8 @@ func TestCodexServesChatAsTheGatewayFacadeDoes(t *testing.T) {
 			TotalTokens int `json:"total_tokens"`
 		} `json:"usage"`
 	}
-	if err := json.Unmarshal(response.Body, &chat); err != nil || len(chat.Choices) != 1 || chat.Choices[0].Message.Content != nil ||
+	// Mixed output must retain its text alongside reasoning and the tool call.
+	if err := json.Unmarshal(response.Body, &chat); err != nil || len(chat.Choices) != 1 || chat.Choices[0].Message.Content != "fixture answer" || chat.Choices[0].FinishReason != "tool_calls" ||
 		chat.Choices[0].Message.Reasoning != "fixture reasoning" || len(chat.Choices[0].Message.ToolCalls) != 1 || chat.Usage.TotalTokens != 18 {
 		t.Fatalf("chat response = %s", response.Body)
 	}
@@ -90,6 +92,7 @@ func TestCodexServesChatAsTheGatewayFacadeDoes(t *testing.T) {
 		droppedChatField("logprobs", true), droppedChatField("max_tokens", false), droppedChatField("modalities", true),
 		droppedChatField("n", true), droppedChatField("response_format", true),
 		droppedChatField("stop", false), droppedChatField("stream_options", false), droppedChatField("temperature", false),
+		{Path: "tools.0.function.strict", Class: translate.LossRenamed, Severity: translate.LossAdvisory, Detail: "Chat non-strict default is made explicit as Responses strict:false"},
 		droppedChatField("top_p", false),
 	}
 	if !reflect.DeepEqual(response.Losses, want) {

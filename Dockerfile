@@ -23,6 +23,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -
 # Runtime stage
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 COPY --from=builder /bin/llmgw-extension /llmgw-extension
+COPY --from=builder /src/pkg/providers/antigravity_oauth_profile.LICENSE /licenses/antigravity-auth.LICENSE
 
 EXPOSE 18888
 

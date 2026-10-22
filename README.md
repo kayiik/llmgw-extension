@@ -8,18 +8,67 @@ It encapsulates integrations that rely on client impersonation, undocumented ups
 2. **Google Antigravity** (`google_antigravity`): Cloud Code Assist `v1internal` API, browser OAuth, project resolution.
 3. **GitHub Copilot** (`github_copilot`): GitHub session token exchange, device flow, `vscode-chat` client emulation.
 4. **Edge TTS** (`edge_tts`): Read-aloud websocket client, SSML generation, Sec-MS-GEC signing.
-5. **OpenCode Zen Anonymous** (`opencode_zen_anonymous`): experimental anonymous transport reproducing the CLI-shaped request the free tier admits. Upstream shape may drift and refusals surface as HTTP 403 `FreeTierError`. See [Zen access findings](pkg/providers/zen/ACCESS.md).
+5. **OpenCode Zen Anonymous** (`opencode_zen_anonymous`): experimental anonymous transport reproducing a CLI-shaped request observed to succeed on free models. Upstream shape may drift and refusals surface as HTTP 403 `FreeTierError`. See [Zen access findings](pkg/providers/zen/ACCESS.md).
 6. **Anthropic Setup Token** (`anthropic_setup_token`): Claude Code subscription OAuth bearer tokens.
 
 ---
 
 ## Architecture
 
-- **Stateless:** Extension holds zero secrets on disk, zero SQLite databases, and zero persisted configuration.
-- **Loopback API:** Exposes HTTP + SSE on port `18888` protected by a shared secret (`LLMGW_EXTENSION_SECRET`).
+- **Stateless:** The daemon does not persist caller/account credentials or configuration and has no SQLite database. Its source and binary include publicly distributed OAuth application metadata. The optional host GitHub login is described below.
+- **HTTP + SSE API:** Uses port `18888`, binding to loopback by default for local binaries and `0.0.0.0` in the container. Requests require the shared secret only when a nonempty `LLMGW_EXTENSION_SECRET` or `-secret` is configured, as in the examples below.
 - **Gateway Delegator:** `llm-gateway` delegates calls to the extension when configured.
 
 ---
+
+## Antigravity sign-in
+
+In the current working source, standard sign-in uses the distributed native-application OAuth profile from
+[cortexkit/antigravity-auth](https://github.com/cortexkit/antigravity-auth/blob/a97f9055017f3c1546afbfe61a19d50b428be3d8/packages/core/src/constants.ts)
+([MIT notice](pkg/providers/antigravity_oauth_profile.LICENSE)). No application
+registration or client ID is required from the user. Runtime client flags/env
+and non-empty per-start `client_id` / `client_secret` params override the defaults;
+a different custom client ID does not inherit the bundled application's secret.
+
+The existing `manual` OAuth API returns a browser authorization URL with PKCE.
+The default callback is `http://localhost:51121/oauth-callback`. A browser caller
+can handle the callback; on a headless host, open the URL in another browser and
+copy the redirected localhost URL's code back to the caller for exchange (even
+if that browser cannot reach a local listener). The caller owns browser launch,
+callback capture/state validation and code submission. This is an authorization
+code flow, not a device-authorization grant. `redirect_uri` params take precedence
+over the request's redirect URI for custom clients.
+
+These defaults include local implementation changes; the published artifacts
+listed below are not evidence that they contain the same source.
+
+### Antigravity allowance evidence (optional operation)
+
+The internal best-effort parser/reader in `pkg/providers/antigravity_quota.go`
+recognizes per-model `quotaInfo.remainingFraction` (dimensionless, 0–1) and
+`resetTime` (RFC 3339) from the existing `fetchAvailableModels` response.
+Evidence is scoped to the requested project/model and local observation time;
+it is not a token balance, RPM cap, billing credit or admission decision. The
+undocumented response shape is not a guaranteed upstream contract.
+
+Absent, invalid or failed collection stays unknown; a measured zero remains
+distinct from missing evidence. Valid fields survive malformed siblings. Rows
+whose valid reset has already arrived are omitted; observation time alone does
+not establish freshness, and no TTL is assumed when reset is unknown. The parser
+can consume an already-fetched catalog; the optional reader uses the existing
+control-plane request without discovery, refresh or retries.
+
+Collection is not wired into catalog/inference, polling or routing.
+`GET /extension/v1/google_antigravity/allowance` exposes the optional observation
+operation using the normal daemon authorization and per-request credential headers.
+It requires an existing access token and project metadata; it does not discover a
+project or refresh tokens. The response is `status: observed|unknown` with qualified
+model/project observations, local `observed_at`, optional `remaining_fraction` and
+optional `reset_at`. Missing fields remain absent and measured zero survives.
+Unsupported providers return 404; optional collection failures return unknown
+without exposing raw provider errors. The Gateway decides how to store and display
+this advisory evidence. No model catalog field, mandatory provider interface or
+automatic admission policy is added.
 
 ## Releases
 
@@ -52,7 +101,11 @@ downloading either one.
 - `llm-provider-auth 0.0.1`
 - `llm-translate 0.0.2`
 
-See [CHANGELOG.md](CHANGELOG.md) for the release contents.
+See the repository's GitHub Releases page for release contents. The image and
+dependency pins above describe the checked-in release examples, not a snapshot
+of uncommitted working-source changes. Integration builds using local module
+bindings must record those bindings separately; published pins alone do not
+reproduce that source.
 
 ## Running with Docker (Both Gateway & Extension)
 
