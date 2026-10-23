@@ -1,9 +1,12 @@
 package providers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	core "github.com/kayiik/llmgw-core"
@@ -19,6 +22,55 @@ const (
 	zenChatEndpoint      = "/chat/completions"
 	zenResponsesEndpoint = "/responses"
 )
+
+// zenAnonCatalogProvider binds the anonymous vertical's existing discovery to
+// ZenConfig.Models. Invocation only reads the last successful snapshot; it never
+// discovers models. Keep this wrapper local to the factory so callers supplying
+// their own lookup to NewZen retain control of their catalog lifecycle.
+type zenAnonCatalogProvider struct {
+	*Zen
+	mu   sync.RWMutex
+	rows map[string]core.ModelInfo
+}
+
+func newZenAnonCatalogProvider(config ZenConfig) (*zenAnonCatalogProvider, error) {
+	p := &zenAnonCatalogProvider{}
+	config.Models = p.lookup
+	provider, err := NewZen(config)
+	if err != nil {
+		return nil, err
+	}
+	p.Zen = provider
+	return p, nil
+}
+
+func (p *zenAnonCatalogProvider) lookup(model string) (core.ModelInfo, bool) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	row, ok := p.rows[model]
+	return row, ok
+}
+
+func (p *zenAnonCatalogProvider) ListModels(ctx context.Context, credential *core.Credential) ([]core.ModelInfo, error) {
+	rows, err := p.Zen.ListModels(ctx, credential)
+	if err != nil || !zenCredential(credential).anonymous {
+		// A failed refresh keeps the last successful anonymous catalog. A keyed
+		// listing must not replace its free-admission/endpoint evidence either.
+		return rows, err
+	}
+	snapshot := make(map[string]core.ModelInfo, len(rows))
+	for _, row := range rows {
+		// Routing needs only these fields. Detach them from returned catalog
+		// rows; snapshots are immutable once published to the lookup.
+		snapshot[row.ID] = core.ModelInfo{
+			ID: row.ID, SupportedAPIs: slices.Clone(row.SupportedAPIs), Tags: slices.Clone(row.Tags),
+		}
+	}
+	p.mu.Lock()
+	p.rows = snapshot
+	p.mu.Unlock()
+	return rows, nil
+}
 
 // parseZenAnonymousModels derives the models anonymous access admits from
 // the models.dev catalog and Zen's live /models: the verified catalog of

@@ -103,7 +103,9 @@ func TestCodexCompleteUsesAuthenticatedStreamingResponses(t *testing.T) {
 	choices := response["choices"].([]any)
 	message := choices[0].(map[string]any)["message"].(map[string]any)
 	usage := response["usage"].(map[string]any)
-	if message["content"] != nil || message["reasoning_content"] != "fixture reasoning" || len(message["tool_calls"].([]any)) != 1 || usage["total_tokens"] != 18 {
+	// The completed fixture contains text and a tool call; conversion must
+	// preserve both rather than erase the text when tool_calls is present.
+	if message["content"] != "fixture answer" || message["reasoning_content"] != "fixture reasoning" || len(message["tool_calls"].([]any)) != 1 || usage["total_tokens"] != 18 || choices[0].(map[string]any)["finish_reason"] != "tool_calls" {
 		t.Fatalf("completion response = %+v", response)
 	}
 }

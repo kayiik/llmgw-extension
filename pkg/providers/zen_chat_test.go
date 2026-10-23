@@ -107,15 +107,18 @@ func TestZenServesAnonymousMuseChatOverResponses(t *testing.T) {
 		t.Fatalf("upstream = %+v", calls)
 	}
 	assertZenHeaders(t, calls[0].header, "Bearer public", "application/json", freshIdentity)
-	// The upstream body the gateway's regression test pins.
-	tools := zenJSON(t, []any{
-		map[string]any{"type": "function", "name": "bash", "description": "Executes a given bash/powershell command.", "parameters": map[string]any{
-			"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string", "description": "The command to execute"}}, "required": []any{"command"}}},
-		map[string]any{"type": "function", "name": "read", "description": "Read a file from the local filesystem.", "parameters": map[string]any{
-			"type": "object", "properties": map[string]any{"filePath": map[string]any{"type": "string", "description": "The absolute path to the file to read"}}, "required": []any{"filePath"}}},
+	// The admission adds its read tool; translation must not invent any other
+	// tool or a tool choice for this conversation.
+	want := zenJSON(t, map[string]any{
+		"input": []any{
+			map[string]any{"content": "turn one", "role": "user"},
+			map[string]any{"content": "turn two", "role": "assistant"},
+			map[string]any{"content": "turn three", "role": "user"},
+		},
+		"max_output_tokens": 2048, "model": "muse-spark-fixture",
+		"reasoning": map[string]any{"effort": "minimal"}, "stream": true,
+		"tools": []any{zenReadResponsesTool()},
 	})
-	want := `{"input":[{"content":"turn one","role":"user"},{"content":"turn two","role":"assistant"},{"content":"turn three","role":"user"}],` +
-		`"max_output_tokens":2048,"model":"muse-spark-fixture","reasoning":{"effort":"minimal"},"stream":true,"tool_choice":"auto","tools":` + tools + `}`
 	if calls[0].body != want {
 		t.Fatalf("upstream body\n got %s\nwant %s", calls[0].body, want)
 	}
@@ -162,7 +165,7 @@ func TestZenServesKeyedChatOverResponsesAndRetriesARejectedSampling(t *testing.T
 	if len(calls) != 2 || calls[0].body != first || calls[1].body != strings.Replace(first, `,"temperature":0.2`, "", 1) {
 		t.Fatalf("upstream = %+v", calls)
 	}
-	for _, key := range []string{"X-Opencode-Session", "X-Opencode-Request"} {
+	for _, key := range []string{"X-Opencode-Session", "X-Opencode-Session-Id", "X-Session-Affinity", "X-Session-Id"} {
 		if calls[0].header.Get(key) == "" || calls[0].header.Get(key) != calls[1].header.Get(key) {
 			t.Fatalf("%s changed across the retry", key)
 		}

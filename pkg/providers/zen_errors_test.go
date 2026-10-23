@@ -7,11 +7,78 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	core "github.com/kayiik/llmgw-core"
 )
+
+func TestZenFreeTierForbidden(t *testing.T) {
+	t.Parallel()
+	for _, surface := range []core.ModelSurface{core.ModelSurfaceChatCompletions, core.ModelSurfaceResponses} {
+		for _, stream := range []bool{false, true} {
+			for _, keyed := range []bool{false, true} {
+				backend := &zenBackend{reply: func(w http.ResponseWriter, _ *http.Request, _ int) {
+					w.Header().Set("Retry-After", "7")
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = io.WriteString(w, `{"error":{"type":"FreeTierError","message":"private upstream text"}}`)
+				}}
+				server := httptest.NewServer(backend)
+				provider := newTestZen(t, server, func(model string) (core.ModelInfo, bool) {
+					return core.ModelInfo{ID: model, Tags: []string{ModelTagFree}, SupportedAPIs: []string{"/chat/completions", "/responses"}}, true
+				})
+				request := chatRequest("gpt-fixture", `{"messages":[{"role":"user","content":"Hello"}]}`, nil)
+				if surface == core.ModelSurfaceResponses {
+					request = responsesRequest("gpt-fixture", `{"input":"Hello"}`, nil)
+				}
+				if keyed {
+					request.Credential = &core.Credential{APIKey: "fixture-key"}
+				}
+				var err error
+				if stream {
+					var iter core.StreamIter
+					iter, err = provider.Stream(context.Background(), request)
+					if iter != nil {
+						iter.Close()
+						t.Error("refusal returned a stream")
+					}
+				} else {
+					_, err = provider.Invoke(context.Background(), request)
+				}
+				server.Close()
+				var failure *core.ProviderError
+				if !errors.As(err, &failure) || failure.Class != core.ProviderErrorForbidden {
+					t.Fatalf("surface=%v stream=%v keyed=%v: error=%v", surface, stream, keyed, err)
+				}
+				c := failure.Classification
+				if c.StatusCode != 403 || c.RetryAfter != 7*time.Second || c.Retryable || c.FailoverEligible || c.CircuitFailure {
+					t.Fatalf("classification = %+v", c)
+				}
+				if !strings.Contains(failure.Message, "HTTP 403 (type=FreeTierError)") || strings.Contains(failure.Message, "private upstream text") {
+					t.Fatalf("unsafe or missing diagnostics: %q", failure.Message)
+				}
+				if !keyed && !strings.Contains(failure.Message, "Anonymous inference was refused upstream; catalog discovery does not verify inference access.") {
+					t.Errorf("anonymous guidance missing: %q", failure.Message)
+				}
+				if keyed && strings.Contains(failure.Message, "Anonymous inference") {
+					t.Errorf("keyed request misidentified as anonymous: %q", failure.Message)
+				}
+				calls := backend.take()
+				if len(calls) != 1 {
+					t.Fatalf("refusal caused %d upstream attempts", len(calls))
+				}
+				wantPath := "/zen/v1/chat/completions"
+				if surface == core.ModelSurfaceResponses {
+					wantPath = "/zen/v1/responses"
+				}
+				if calls[0].path != wantPath {
+					t.Fatalf("upstream path=%q, want %q", calls[0].path, wantPath)
+				}
+			}
+		}
+	}
+}
 
 func TestZenFailuresCarryTheirStatusAndRetryAfter(t *testing.T) {
 	t.Parallel()

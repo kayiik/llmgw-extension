@@ -15,7 +15,8 @@ import (
 	"github.com/kayiik/llmgw-extension/pkg/providers/zen"
 )
 
-// zenPublicBearer is the Authorization the OpenCode CLI sends without a key.
+// zenPublicBearer is the legacy anonymous sentinel. The current official
+// /zen proxy strips it before forwarding to inference; it grants no access.
 const zenPublicBearer = "Bearer public"
 
 // zenMaxResponseBytes is the gateway's bound on a complete Zen response. A
@@ -130,6 +131,9 @@ func (p *Zen) statusError(ctx context.Context, response *http.Response, raw []by
 		message = zenAnonymousRefusal(call.model)
 	} else if diagnostic := codexErrorDiagnostic(raw); diagnostic != "" {
 		message += " (" + diagnostic + ")"
+	}
+	if status == http.StatusForbidden && call.access.anonymous {
+		message += ". Anonymous inference was refused upstream; catalog discovery does not verify inference access. Use supported key-backed OpenCode access or another provider."
 	}
 	return zenFailure(ctx, &InvocationError{
 		Msg: message, Status: status, RetryAfter: parseRetryAfterHeader(response.Header.Get("Retry-After"), p.now()),

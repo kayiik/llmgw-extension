@@ -66,7 +66,7 @@ func TestCopilotVerticalLeavesTheHostsGitHubLoginAloneByDefault(t *testing.T) {
 	}
 }
 
-func TestAntigravityManualSignInDefaultsToTheConsumerCallback(t *testing.T) {
+func TestAntigravityManualSignInDefaultsToTheNativeCallback(t *testing.T) {
 	vertical, err := NewAntigravityVertical("client", "secret", &http.Client{})
 	if err != nil {
 		t.Fatal(err)
@@ -75,8 +75,8 @@ func TestAntigravityManualSignInDefaultsToTheConsumerCallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if authorization.Secrets.RedirectURI != antigravityConsumerRedirectURI ||
-		!strings.Contains(authorization.AuthorizationURL, "redirect_uri="+url.QueryEscape(antigravityConsumerRedirectURI)) {
+	if authorization.Secrets.RedirectURI != antigravityDefaultRedirectURI ||
+		!strings.Contains(authorization.AuthorizationURL, "redirect_uri="+url.QueryEscape(antigravityDefaultRedirectURI)) {
 		t.Fatalf("authorization = %s, redirect %q", authorization.AuthorizationURL, authorization.Secrets.RedirectURI)
 	}
 }

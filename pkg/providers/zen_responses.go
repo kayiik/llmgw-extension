@@ -228,7 +228,8 @@ func (p *Zen) streamResponses(ctx context.Context, call zenCall) (core.StreamIte
 // zenFinalResponse assembles an anonymous response from its events, as the
 // gateway does: the response object of the last event carrying one, with
 // the streamed text added as a message when its output has none. It reads
-// data lines one by one, not whole records.
+// data lines one by one, not whole records. Keep source numbers exact as the
+// Chat aggregator does, including usage details unknown to this provider.
 func zenFinalResponse(raw []byte) map[string]any {
 	var last map[string]any
 	var text strings.Builder
@@ -238,7 +239,7 @@ func zenFinalResponse(raw []byte) map[string]any {
 			continue
 		}
 		var event map[string]any
-		if json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(line, "data:"))), &event) != nil {
+		if zenUnmarshal(strings.TrimSpace(strings.TrimPrefix(line, "data:")), &event) != nil {
 			continue
 		}
 		if response, ok := event["response"].(map[string]any); ok && len(response) > 0 {

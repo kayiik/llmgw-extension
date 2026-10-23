@@ -105,11 +105,15 @@ func NewAntigravityRefresh(config antigravityauth.Config, options ...Antigravity
 			AccessToken: tokens.AccessToken, RefreshToken: tokens.RefreshToken, IDToken: tokens.IDToken,
 			TokenType: tokens.TokenType, AccountID: current.AccountID,
 		}
+		refreshed.Metadata = make(map[string]string, len(current.Metadata)+1)
+		for key, value := range current.Metadata {
+			refreshed.Metadata[key] = value
+		}
 		if !tokens.ExpiresAt.IsZero() {
 			refreshed.Expiry = tokens.ExpiresAt.UTC()
 		}
 		if account, err := client.DiscoverAccount(ctx, tokens.AccessToken); err == nil && account.ProjectID != "" {
-			refreshed.Metadata = map[string]string{core.CredentialMetadataProjectID: account.ProjectID}
+			refreshed.Metadata[core.CredentialMetadataProjectID] = account.ProjectID
 		}
 		return refreshed, nil
 	}
@@ -128,7 +132,7 @@ func antigravityRefreshClient(config antigravityauth.Config, metadata map[string
 		if clientID != "" && clientID != configured {
 			client.ClientID, client.ClientSecret = clientID, secret
 		}
-	case AntigravityOAuthProfileRuntimeSecret:
+	case AntigravityOAuthProfileRuntimeSecret, "runtime_secret": // legacy extension exchange spelling
 		if clientID != "" && clientID != configured {
 			return antigravityauth.Config{}, errors.New("the Antigravity credential was granted to an OAuth client that is not configured; reauthorize it")
 		}

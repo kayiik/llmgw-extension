@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	core "github.com/kayiik/llmgw-core"
-	"github.com/kayiik/llmgw-extension/pkg/providers/zen"
 )
 
 func responsesRow(model string) (core.ModelInfo, bool) {
@@ -72,7 +71,10 @@ func TestZenStreamsResponsesAsTheGatewayRelaysThem(t *testing.T) {
 		t.Fatalf("frames = %q, err = %v", frames, err)
 	}
 	calls := backend.take()
-	upstream := `{"input":"Say hello","instructions":` + zenJSON(t, zen.AnonymousAssistantPreamble+"\n\nBe <brief>") + `,"model":"gpt-fixture","stream":true}`
+	upstream := zenJSON(t, map[string]any{
+		"input": "Say hello", "instructions": "Be <brief>", "model": "gpt-fixture",
+		"stream": true, "tools": []any{zenReadResponsesTool()},
+	})
 	if len(calls) != 1 || calls[0].body != upstream {
 		t.Fatalf("upstream = %+v\nwant body %s", calls, upstream)
 	}
@@ -120,7 +122,10 @@ func TestZenAssemblesAnAnonymousResponse(t *testing.T) {
 		t.Fatalf("response = %s, err = %v", response.Body, err)
 	}
 	calls := backend.take()
-	upstream := `{"input":[{"content":"Say hello","role":"user"}],"instructions":` + zenJSON(t, zen.AnonymousAssistantPreamble) + `,"model":"gpt-fixture","stream":true}`
+	upstream := zenJSON(t, map[string]any{
+		"input": []any{map[string]any{"content": "Say hello", "role": "user"}}, "model": "gpt-fixture",
+		"stream": true, "tools": []any{zenReadResponsesTool()},
+	})
 	if len(calls) != 1 || calls[0].body != upstream {
 		t.Fatalf("upstream = %+v", calls)
 	}

@@ -166,7 +166,7 @@ func parseSettings(flags *flag.FlagSet, args []string, getenv func(string) strin
 	flags.StringVar(&start.host, "host", "127.0.0.1", "host to bind to")
 	flags.StringVar(&start.secret, "secret", "", "shared secret for authentication (default from "+secretEnv+")")
 	flags.StringVar(&start.codexClientID, "codex-client-id", valueOr(getenv("LLMGW_OPENAI_CODEX_CLIENT_ID"), "app_EMoamEEZ73f0CkXaXp7hrann"), "OpenAI Codex OAuth client ID")
-	flags.StringVar(&start.antigravityID, "antigravity-client-id", getenv("LLMGW_GOOGLE_ANTIGRAVITY_CLIENT_ID"), "Google Antigravity OAuth client ID")
+	flags.StringVar(&start.antigravityID, "antigravity-client-id", getenv("LLMGW_GOOGLE_ANTIGRAVITY_CLIENT_ID"), "Google Antigravity OAuth client ID override (default: bundled native application)")
 	flags.StringVar(&start.antigravitySecret, "antigravity-client-secret", "", "Google Antigravity OAuth client secret (default from "+antigravitySecretEnv+")")
 	flags.BoolVar(&start.copilotGhCLI, "copilot-gh-cli", copilotGhCLIDefault,
 		"serve Copilot requests that carry no credential with this host's GitHub CLI login (gh auth token), "+

@@ -84,18 +84,49 @@ func responsesRequest(model, body string, credential *core.Credential) core.Requ
 }
 
 // assertZenHeaders checks the headers the gateway sends Zen: JSON, the
-// bearer, the invocation identity, and accept only where the gateway sets
-// one.
+// bearer, the invocation identity under every session name, and accept only
+// where the gateway sets one.
 func assertZenHeaders(t *testing.T, header http.Header, authorization, accept string, identity zen.InvocationIdentity) {
 	t.Helper()
 	for key, want := range map[string]string{
 		"Content-Type": "application/json", "Authorization": authorization, "Accept": accept,
-		"X-Opencode-Project": identity.Project, "X-Opencode-Session": identity.Session, "X-Opencode-Request": identity.Request,
+		"X-Opencode-Project": identity.Project, "X-Opencode-Session": identity.Session,
+		"X-Opencode-Session-Id": identity.Session, "X-Session-Affinity": identity.Session, "X-Session-Id": identity.Session,
 		"X-Opencode-Client": identity.Client, "User-Agent": identity.UserAgent, "Copilot-Vision-Request": "",
 	} {
 		if got := header.Get(key); got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
 		}
+	}
+}
+
+// zenReadToolDescription and zenReadToolParameters pin the read tool the
+// anonymous admission adds. The free tier requires a function tool named
+// "read"; the stub keeps the CLI's own description and parameters.
+const zenReadToolDescription = "Read the contents of a file or directory. Supports text files, images, and PDFs. Images and PDFs are presented directly to the model. Each text line is prefixed by its 1-based line number as <line>: <content>. The prefix is for reference and is not part of the file content. Directory entries are returned one per line. Use offset and limit to read large files or directories in sections. Prefer one larger read over many small slices, and use grep to find specific content in large files."
+
+func zenReadToolParameters() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"path":   map[string]any{"type": "string", "description": "File or directory to read"},
+			"offset": map[string]any{"type": "integer", "minimum": 0, "description": "The line or directory entry to start reading from (1-based)"},
+			"limit":  map[string]any{"type": "integer", "minimum": 0, "description": "The maximum number of lines or directory entries to read (defaults to and capped at 2000)"},
+		},
+		"required": []any{"path"}, "additionalProperties": false,
+	}
+}
+
+func zenReadChatTool() map[string]any {
+	return map[string]any{"type": "function", "function": map[string]any{
+		"name": "read", "description": zenReadToolDescription, "parameters": zenReadToolParameters(), "strict": false,
+	}}
+}
+
+func zenReadResponsesTool() map[string]any {
+	return map[string]any{
+		"type": "function", "name": "read", "description": zenReadToolDescription,
+		"parameters": zenReadToolParameters(), "strict": false,
 	}
 }
 
@@ -133,10 +164,13 @@ func TestZenShapesAnonymousChatAsTheGatewayDoes(t *testing.T) {
 	defer server.Close()
 	provider := newTestZen(t, server, nil)
 	body := `{"model":"ignored","stream":false,"max_tokens":64,"response_format":{"type":"text"},"_affinity_key":"a","tools":[],"messages":[{"role":"user","content":"Say <hello> & more"}]}`
-	// The gateway admits a completion twice, and the second admission drops
-	// the empty tools list; the stream is admitted once and keeps it.
-	upstream := `{"max_tokens":64,"messages":[{"content":` + zenJSON(t, zen.AnonymousAssistantPreamble) + `,"role":"system"},{"content":"Say <hello> & more","role":"user"}],"model":"big-pickle","stream":true}`
-	streamed := strings.Replace(upstream, `"stream":true}`, `"stream":true,"tools":[]}`, 1)
+	// Invoke and Stream preserve the caller's messages and add the admission's
+	// read tool to the caller's empty list.
+	upstream := zenJSON(t, map[string]any{
+		"max_tokens": 64, "messages": []any{map[string]any{"content": "Say <hello> & more", "role": "user"}},
+		"model": "big-pickle", "stream": true, "tools": []any{zenReadChatTool()},
+	})
+	streamed := upstream
 
 	response, err := provider.Invoke(context.Background(), chatRequest("big-pickle", body, nil))
 	if err != nil {

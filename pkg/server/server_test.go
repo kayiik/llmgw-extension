@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -633,6 +634,57 @@ func fakeGh(t *testing.T) (ran func() bool) {
 // anything is sent: the verticals' HTTP client fails and counts any request.
 // The host's GitHub CLI is signed in, and still a Copilot request without a
 // credential is refused: the daemon lends no caller the host's login.
+func TestServerAntigravityDefaultSignIn(t *testing.T) {
+	var sent atomic.Int32
+	offline := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		sent.Add(1)
+		return nil, errors.New("fixture: no upstream")
+	})}
+	vertical, err := providers.NewAntigravityVertical("", "", offline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon := server.NewServer("")
+	daemon.Register(vertical)
+	host := httptest.NewServer(daemon.Handler())
+	defer host.Close()
+	client, err := extension.NewClient(extension.Config{BaseURL: host.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, redirect := range map[string]string{
+		"headless manual callback": "",
+		"browser caller callback":  "http://localhost:51121/oauth-callback",
+	} {
+		t.Run(name, func(t *testing.T) {
+			auth, err := client.OAuthDriver("google_antigravity").Start(context.Background(), oauthflow.StartRequest{
+				Method: oauthflow.MethodManual, RedirectURI: redirect,
+			})
+			if err != nil {
+				t.Fatalf("default Antigravity login cannot start: %v", err)
+			}
+			u, err := url.Parse(auth.AuthorizationURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q := u.Query()
+			if u.Host != "accounts.google.com" || q.Get("client_id") != "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com" ||
+				q.Get("redirect_uri") != "http://localhost:51121/oauth-callback" || q.Get("response_type") != "code" ||
+				q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" ||
+				q.Get("state") == "" || auth.Secrets.State != q.Get("state") || auth.Secrets.Verifier == "" ||
+				q.Get("access_type") != "offline" || q.Get("prompt") != "consent" {
+				t.Fatal("default authorization does not match the distributed native application profile")
+			}
+			if auth.Secrets.DeviceCode != "" || auth.UserCode != "" {
+				t.Fatal("manual callback login must not pretend to be device authorization")
+			}
+		})
+	}
+	if sent.Load() != 0 {
+		t.Fatal("authorization initiation made an upstream request")
+	}
+}
+
 func TestServerAnswersTheVerticalsRefusalsWithClientErrors(t *testing.T) {
 	ghRan := fakeGh(t)
 	var sent atomic.Int32

@@ -51,8 +51,10 @@ type ZenConfig struct {
 
 // Zen implements core.Provider for OpenCode Zen. It is the whole vertical:
 // request shaping, anonymous access and its invocation identity, both
-// streams, and the catalog and what its rows mean. Requests are shaped
-// byte for byte as the gateway shapes them.
+// streams, and the catalog and what its rows mean. Anonymous admission
+// preserves caller instructions, messages, tools, and tool choice while adding
+// the single file-reading tool the current free tier requires.
+// See providers/zen/ACCESS.md for the observed admission requirements.
 //
 // A model is served on its native surface: Chat Completions, Responses, or
 // both, as its catalog row lists them (see ZenConfig.Models). Zen serves
@@ -61,11 +63,12 @@ type ZenConfig struct {
 // Responses for a Chat model and Messages for any.
 //
 // A credential's API key, or its token, authenticates as a bearer. Without
-// a credential, or with one of the gateway's anonymous sentinels, Zen
-// sends the anonymous identity: the public bearer, and admission shaping
-// that makes a request look like the OpenCode CLI's. Every request carries
-// the invocation identity of zen.InvocationIdentityFromContext, or a new
-// one per operation; put one in the context to keep it across retries.
+// a credential, or with one of the gateway's anonymous sentinels, Zen sends the
+// legacy public bearer with the CLI-shaped user agent and session identity
+// headers the free tier expects. Anonymous inference access is not guaranteed
+// by discovery and remains subject to upstream drift. Every request carries the
+// identity of zen.InvocationIdentityFromContext, or a new one per operation; put
+// one in the context to keep it across retries.
 type Zen struct {
 	baseURL, metadataURL, providerID string
 	client, catalogClient            *http.Client
@@ -165,8 +168,8 @@ func (p *Zen) NativeSurfaces(model string) []core.ModelSurface {
 }
 
 // PreservesWireFor implements core.CredentialWirePreserver as the gateway
-// declares Zen. Anonymous access reshapes every request for admission, so
-// it preserves nothing. With a key Zen preserves a model's one native
+// declares Zen. Anonymous access parses and re-encodes requests, so it does
+// not promise wire preservation. With a key Zen preserves a model's one native
 // surface: the one its catalog row lists when the row lists Chat
 // Completions or Responses but not both, or Responses for a Muse model the
 // catalog lacks.
@@ -264,8 +267,8 @@ func (p *Zen) prepare(ctx context.Context, request core.Request) (zenCall, error
 	return zenCall{model: request.Model, payload: payload, access: access, route: route, identity: identity}, nil
 }
 
-// ListModels returns what the credential can use. A keyed credential lists
-// Zen's catalog as the gateway reads it. Anonymous access lists the models
+// ListModels returns catalog candidates, not proof of inference access. A keyed
+// credential lists Zen's catalog as the gateway reads it. Anonymous access lists the models
 // it admits, each tagged ModelTagFree: those the models.dev catalog prices
 // at exactly zero and the live catalog, asked with a new anonymous
 // identity, lists.

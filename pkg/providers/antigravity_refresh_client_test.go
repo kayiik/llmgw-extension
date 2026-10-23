@@ -29,6 +29,7 @@ func TestAntigravityRefreshUsesTheClientTheCredentialWasGrantedTo(t *testing.T) 
 		body     string
 	}{
 		"runtime client":               {runtimeLogin(), antigravityRuntimeRefresh},
+		"legacy runtime profile":       {map[string]string{core.CredentialMetadataOAuthProfile: "runtime_secret", core.CredentialMetadataOAuthClientID: "fixture-client"}, antigravityRuntimeRefresh},
 		"runtime client without an ID": {map[string]string{core.CredentialMetadataOAuthProfile: providers.AntigravityOAuthProfileRuntimeSecret}, antigravityRuntimeRefresh},
 		"public client": {map[string]string{
 			core.CredentialMetadataOAuthProfile: providers.AntigravityOAuthProfilePublicPKCE, core.CredentialMetadataOAuthClientID: "fixture-public-client",

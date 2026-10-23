@@ -271,14 +271,16 @@ type AntigravityVertical struct {
 	clientSecret string
 	provider     *Antigravity
 	refresh      tokenstore.RefreshFunc
+	client       *http.Client
 }
 
-// antigravityConsumerRedirectURI is the consumer client's registered
-// callback. Its page shows the authorization code, so a manual sign-in works
-// for any caller.
-const antigravityConsumerRedirectURI = "https://antigravity.google/oauth-callback"
-
 func NewAntigravityVertical(clientID, clientSecret string, client *http.Client) (*AntigravityVertical, error) {
+	if strings.TrimSpace(clientID) == "" {
+		clientID = antigravityDefaultClientID
+		if clientSecret == "" {
+			clientSecret = antigravityDefaultClientSecret
+		}
+	}
 	if client == nil {
 		client = &http.Client{Timeout: 90 * time.Second}
 	}
@@ -294,12 +296,16 @@ func NewAntigravityVertical(clientID, clientSecret string, client *http.Client) 
 		ClientAuthMode: antigravityauth.ClientAuthModeClientSecretPost,
 		HTTPClient:     client,
 	}
+	if clientSecret == "" {
+		authCfg.ClientAuthMode = antigravityauth.ClientAuthModePublicPKCE
+	}
 	refresh := NewAntigravityRefresh(authCfg)
 	return &AntigravityVertical{
 		clientID:     clientID,
 		clientSecret: clientSecret,
 		provider:     p,
 		refresh:      refresh,
+		client:       client,
 	}, nil
 }
 
@@ -340,17 +346,40 @@ func (v *AntigravityVertical) ListModels(ctx context.Context, cred *core.Credent
 	return antigravityChatRows(models), nil
 }
 
+// Allowance reports optional project/model observations, not token balances or
+// admission decisions. Unlike model discovery, collection requires a project
+// already attached to this credential and never discovers or refreshes one.
+func (v *AntigravityVertical) Allowance(ctx context.Context, cred *core.Credential) (extension.AllowanceResponse, error) {
+	result := extension.AllowanceResponse{Status: "unknown"}
+	token, err := antigravityToken(cred)
+	if err != nil {
+		return result, nil
+	}
+	project := strings.TrimSpace(cred.Metadata[core.CredentialMetadataProjectID])
+	for _, row := range v.provider.transport.readQuota(ctx, token, project) {
+		result.Observations = append(result.Observations, extension.AllowanceObservation{
+			ProjectID: row.ProjectID, ModelID: row.Model, ObservedAt: row.ObservedAt,
+			RemainingFraction: row.RemainingFraction, ResetAt: row.ResetAt,
+		})
+	}
+	if len(result.Observations) > 0 {
+		result.Status = "observed"
+	}
+	return result, nil
+}
+
 func (v *AntigravityVertical) Refresh(ctx context.Context, record tokenstore.Record) (tokenstore.Record, error) {
 	return v.refresh(ctx, record)
 }
 
 func (v *AntigravityVertical) OAuthDriver() oauthflow.Driver {
-	return &antigravityDriver{clientID: v.clientID, clientSecret: v.clientSecret}
+	return &antigravityDriver{clientID: v.clientID, clientSecret: v.clientSecret, client: v.client}
 }
 
 type antigravityDriver struct {
 	clientID     string
 	clientSecret string
+	client       *http.Client
 }
 
 func (d *antigravityDriver) Start(ctx context.Context, req oauthflow.StartRequest) (oauthflow.Authorization, error) {
@@ -358,6 +387,10 @@ func (d *antigravityDriver) Start(ctx context.Context, req oauthflow.StartReques
 	clientSecret := d.clientSecret
 	if c, ok := req.Params["client_id"]; ok && c != "" {
 		clientID = c
+		if c != d.clientID {
+			// A configured application's secret must never accompany another ID.
+			clientSecret = ""
+		}
 	}
 	if s, ok := req.Params["client_secret"]; ok && s != "" {
 		clientSecret = s
@@ -367,15 +400,18 @@ func (d *antigravityDriver) Start(ctx context.Context, req oauthflow.StartReques
 		redirectURI = r
 	}
 	if strings.TrimSpace(redirectURI) == "" {
-		// The consumer client's own callback page shows the code for the
-		// owner to paste back, so a caller needs no provider knowledge.
-		redirectURI = antigravityConsumerRedirectURI
+		// Headless login uses the same callback: the owner copies the
+		// redirected localhost URL/code from their browser for manual exchange.
+		redirectURI = antigravityDefaultRedirectURI
 	}
 	authCfg := antigravityauth.Config{
 		ClientID:       clientID,
 		ClientSecret:   clientSecret,
 		ClientAuthMode: antigravityauth.ClientAuthModeClientSecretPost,
 		RedirectURI:    redirectURI,
+	}
+	if clientSecret == "" {
+		authCfg.ClientAuthMode = antigravityauth.ClientAuthModePublicPKCE
 	}
 	auth, err := authCfg.AuthorizationURL()
 	if err != nil {
@@ -401,8 +437,8 @@ func (d *antigravityDriver) Exchange(ctx context.Context, flow oauthflow.Flow, c
 	if clientID == "" {
 		clientID = d.clientID
 	}
-	clientSecret := flow.Secrets.DriverData["client_secret"]
-	if clientSecret == "" {
+	clientSecret, hasSecret := flow.Secrets.DriverData["client_secret"]
+	if !hasSecret && clientID == d.clientID {
 		clientSecret = d.clientSecret
 	}
 	authCfg := antigravityauth.Config{
@@ -410,23 +446,39 @@ func (d *antigravityDriver) Exchange(ctx context.Context, flow oauthflow.Flow, c
 		ClientSecret:   clientSecret,
 		ClientAuthMode: antigravityauth.ClientAuthModeClientSecretPost,
 		RedirectURI:    flow.Secrets.RedirectURI,
+		HTTPClient:     d.client,
+	}
+	if clientSecret == "" {
+		authCfg.ClientAuthMode = antigravityauth.ClientAuthModePublicPKCE
 	}
 	tokens, err := authCfg.Exchange(ctx, code, flow.Secrets.Verifier)
 	if err != nil {
 		return tokenstore.Record{}, err
 	}
 	account, _ := authCfg.DiscoverAccount(ctx, tokens.AccessToken)
+	metadata := map[string]string{
+		core.CredentialMetadataProjectID:        account.ProjectID,
+		core.CredentialMetadataOAuthProfile:     AntigravityOAuthProfileRuntimeSecret,
+		core.CredentialMetadataOAuthClientID:    clientID,
+		core.CredentialMetadataOAuthRedirectURI: flow.Secrets.RedirectURI,
+	}
+	if clientID != d.clientID || clientSecret != d.clientSecret {
+		metadata[core.CredentialMetadataOAuthProfile] = AntigravityOAuthProfileConsumerManual
+		metadata[core.CredentialMetadataOAuthClientMode] = AntigravityOAuthClientConfidential
+		metadata[core.CredentialMetadataOAuthClientSecret] = clientSecret
+		if clientSecret == "" {
+			metadata[core.CredentialMetadataOAuthClientMode] = AntigravityOAuthClientPublic
+		}
+	} else if clientSecret == "" {
+		metadata[core.CredentialMetadataOAuthProfile] = AntigravityOAuthProfilePublicPKCE
+	}
 	return tokenstore.Record{
 		AccessToken:  tokens.AccessToken,
 		RefreshToken: tokens.RefreshToken,
 		IDToken:      tokens.IDToken,
 		TokenType:    tokens.TokenType,
 		Expiry:       tokens.ExpiresAt,
-		Metadata: map[string]string{
-			core.CredentialMetadataProjectID:     account.ProjectID,
-			core.CredentialMetadataOAuthProfile:  "runtime_secret",
-			core.CredentialMetadataOAuthClientID: clientID,
-		},
+		Metadata:     metadata,
 	}, nil
 }
 
@@ -657,14 +709,14 @@ func (v *EdgeTTSVertical) ListModels(ctx context.Context, cred *core.Credential)
 
 // ZenAnonVertical serves OpenCode Zen anonymously
 type ZenAnonVertical struct {
-	provider *Zen
+	provider *zenAnonCatalogProvider
 }
 
 func NewZenAnonVertical(client *http.Client) (*ZenAnonVertical, error) {
 	if client == nil {
 		client = &http.Client{Timeout: 90 * time.Second}
 	}
-	provider, err := NewZen(ZenConfig{
+	provider, err := newZenAnonCatalogProvider(ZenConfig{
 		ProviderID: "opencode-zen",
 		Client:     client,
 	})
@@ -677,7 +729,7 @@ func NewZenAnonVertical(client *http.Client) (*ZenAnonVertical, error) {
 func (v *ZenAnonVertical) Info() extension.ProviderInfo {
 	return extension.ProviderInfo{
 		ID:         "opencode_zen_anonymous",
-		Name:       "OpenCode Zen (Anonymous Free)",
+		Name:       "OpenCode Zen (Anonymous, Experimental)",
 		Surfaces:   []core.ModelSurface{core.ModelSurfaceChatCompletions, core.ModelSurfaceResponses},
 		HasOAuth:   false,
 		HasRefresh: false,
