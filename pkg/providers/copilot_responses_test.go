@@ -434,3 +434,30 @@ func TestCopilotRenamesMaxTokensForReasoningModels(t *testing.T) {
 		}
 	}
 }
+
+func TestCopilotVerticalServesGatewaySelectedResponsesBeforeCatalogRefresh(t *testing.T) {
+	t.Parallel()
+	backend := newCopilotBackend(t, answerCopilot(t))
+	vertical := &CopilotVertical{provider: newFixtureCopilot(t, backend)}
+	request := copilotRequest(core.ModelSurfaceResponses, "copilot-fixture-codex",
+		`{"input":[{"role":"user","content":"Say hello"}]}`, copilotCredential("oauth-a"))
+	response, err := vertical.Invoke(context.Background(), request)
+	if err != nil || string(response.Body) != copilotResponsesReply {
+		t.Fatalf("cold vertical Invoke = %s, err = %v", response.Body, err)
+	}
+	stream, err := vertical.Stream(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if frames := drainCopilot(t, stream); len(frames) != 2 || frames[0]+frames[1] != copilotResponsesReplyEvents {
+		t.Fatalf("cold vertical Stream = %q", frames)
+	}
+	if _, err := vertical.ListModels(context.Background(), copilotCredential("oauth-a")); err != nil {
+		t.Fatal(err)
+	}
+	var surface *core.SurfaceError
+	chatOnly := copilotRequest(core.ModelSurfaceResponses, "copilot-fixture-chat", `{"input":"hi"}`, copilotCredential("oauth-a"))
+	if _, err := vertical.Invoke(context.Background(), chatOnly); !errors.As(err, &surface) {
+		t.Fatalf("listed Chat-only model over Responses: err = %v, want *core.SurfaceError", err)
+	}
+}

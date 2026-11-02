@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kayiik/llmgw-extension/internal/buildinfo"
+	"github.com/kayiik/llmgw-extension/internal/capture"
 	"github.com/kayiik/llmgw-extension/pkg/providers"
 	"github.com/kayiik/llmgw-extension/pkg/server"
 )
@@ -32,6 +33,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if os.Getenv("LLMGW_CAPTURE_DIR") != "" && start.secret == "" {
+		log.Fatal("selected extension capture requires the existing shared secret")
+	}
+	if err := capture.ConfigureFromEnv(); err != nil {
+		log.Fatalf("configure selected extension capture: %v", err)
+	}
 	addr := start.addr()
 
 	if warning := secretWarning(start.secret, addr); warning != "" {
@@ -44,21 +51,21 @@ func main() {
 	srv := server.NewServer(start.secret)
 
 	// 1. Codex
-	codexV, err := providers.NewCodexVertical(start.codexClientID, "", nil)
+	codexV, err := providers.NewCodexVertical(start.codexClientID, "", capture.Wrap(&http.Client{Timeout: 90 * time.Second}, "openai_codex"))
 	if err != nil {
 		log.Fatalf("failed to init codex vertical: %v", err)
 	}
 	srv.Register(codexV)
 
 	// 2. Antigravity
-	antigravityV, err := providers.NewAntigravityVertical(start.antigravityID, start.antigravitySecret, nil)
+	antigravityV, err := providers.NewAntigravityVertical(start.antigravityID, start.antigravitySecret, capture.Wrap(&http.Client{Timeout: 90 * time.Second}, "google_antigravity"))
 	if err != nil {
 		log.Fatalf("failed to init antigravity vertical: %v", err)
 	}
 	srv.Register(antigravityV)
 
 	// 3. Copilot
-	copilotV, err := providers.NewCopilotVertical(nil, providers.WithCopilotGhCLI(start.copilotGhCLI))
+	copilotV, err := providers.NewCopilotVertical(capture.Wrap(&http.Client{Timeout: 90 * time.Second}, "github_copilot"), providers.WithCopilotGhCLI(start.copilotGhCLI))
 	if err != nil {
 		log.Fatalf("failed to init copilot vertical: %v", err)
 	}
@@ -72,14 +79,14 @@ func main() {
 	srv.Register(edgeV)
 
 	// 5. Zen Anonymous
-	zenV, err := providers.NewZenAnonVertical(nil)
+	zenV, err := providers.NewZenAnonVertical(capture.Wrap(&http.Client{Timeout: 90 * time.Second}, "opencode_zen_anonymous"))
 	if err != nil {
 		log.Fatalf("failed to init zenanon vertical: %v", err)
 	}
 	srv.Register(zenV)
 
 	// 6. Anthropic Setup Token
-	anthropicV, err := providers.NewAnthropicSetupVertical(nil)
+	anthropicV, err := providers.NewAnthropicSetupVertical(capture.Wrap(&http.Client{Timeout: 90 * time.Second}, "anthropic_setup_token"))
 	if err != nil {
 		log.Fatalf("failed to init anthropicsetup vertical: %v", err)
 	}

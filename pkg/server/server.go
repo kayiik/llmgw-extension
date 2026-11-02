@@ -19,6 +19,7 @@ import (
 	"github.com/kayiik/llmgw-core/extension"
 	"github.com/kayiik/llmgw-core/oauthflow"
 	"github.com/kayiik/llmgw-extension/internal/buildinfo"
+	"github.com/kayiik/llmgw-extension/internal/capture"
 )
 
 type Vertical interface {
@@ -71,7 +72,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		answer := &answerWriter{ResponseWriter: w}
 		defer recoverInternal(answer, r)
-		mux.ServeHTTP(answer, r)
+		mux.ServeHTTP(answer, r.WithContext(capture.WithID(r.Context(), r.Header.Get(capture.ForwardHeader))))
 	})
 }
 

@@ -9,7 +9,7 @@ It encapsulates integrations that rely on client impersonation, undocumented ups
 3. **GitHub Copilot** (`github_copilot`): GitHub session token exchange, device flow, `vscode-chat` client emulation.
 4. **Edge TTS** (`edge_tts`): Read-aloud websocket client, SSML generation, Sec-MS-GEC signing.
 5. **OpenCode Zen Anonymous** (`opencode_zen_anonymous`): experimental anonymous transport reproducing a CLI-shaped request observed to succeed on free models. Upstream shape may drift and refusals surface as HTTP 403 `FreeTierError`. See [Zen access findings](pkg/providers/zen/ACCESS.md).
-6. **Anthropic Setup Token** (`anthropic_setup_token`): Claude Code subscription OAuth bearer tokens.
+6. **Anthropic Setup Token** (`anthropic_setup_token`): accepts a supplied Claude Code setup token for native Messages requests. This adapter does not initiate browser OAuth or refresh tokens; public Anthropic API-key connections belong to the gateway.
 
 ---
 
