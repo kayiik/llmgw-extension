@@ -79,6 +79,8 @@ func (p *EdgeTTS) dialOnce(ctx context.Context, token string) (WebSocketConn, *h
 	defer cancel()
 	header := http.Header{}
 	header.Set("User-Agent", edgeTTSUserAgent)
+	header.Set("Accept-Encoding", "gzip, deflate, br")
+	header.Set("Accept-Language", "en-US,en;q=0.9")
 	header.Set("Origin", edgeTTSOrigin)
 	header.Set("Pragma", "no-cache")
 	header.Set("Cache-Control", "no-cache")

@@ -412,11 +412,11 @@ func readAnthropicStreamedMessage(ctx context.Context, body io.Reader) ([]byte, 
 			return nil, unusableResponse("the anthropic stream continued after message_stop", nil)
 		}
 		var event map[string]any
-		if json.Unmarshal([]byte(data), &event) != nil {
+		if anthropicStreamJSON(data, &event) != nil {
 			return nil, unusableResponse("the anthropic stream sent an event that is not JSON", nil)
 		}
-		number, _ := event["index"].(float64)
-		index := int(number)
+		number, _ := event["index"].(json.Number)
+		index, _ := strconv.Atoi(number.String())
 		switch event["type"] {
 		case "message_start":
 			if started {
@@ -445,7 +445,7 @@ func readAnthropicStreamedMessage(ctx context.Context, body io.Reader) ([]byte, 
 			}
 			if input := inputs[index]; input != nil {
 				var value any = map[string]any{}
-				if input.Len() > 0 && json.Unmarshal([]byte(input.String()), &value) != nil {
+				if input.Len() > 0 && anthropicStreamJSON(input.String(), &value) != nil {
 					return nil, unusableResponse("the anthropic stream sent tool input that is not JSON", nil)
 				}
 				block["input"] = value
@@ -486,6 +486,21 @@ func readAnthropicStreamedMessage(ctx context.Context, body io.Reader) ([]byte, 
 		return nil, unusableResponse("the anthropic stream assembled no content list", nil)
 	}
 	return json.Marshal(message)
+}
+
+// anthropicStreamJSON preserves numbers in both event metadata and tool
+// arguments. Passing them through float64 can change an integer tool argument
+// before the caller runs the tool. Like json.Unmarshal, accept one value only.
+func anthropicStreamJSON(data string, value any) error {
+	decoder := json.NewDecoder(strings.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(value); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return errors.New("the stream data continues after its JSON value")
+	}
+	return nil
 }
 
 // anthropicApplyDelta adds one content_block_delta to its block. Tool input

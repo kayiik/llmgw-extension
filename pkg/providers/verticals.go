@@ -82,7 +82,11 @@ func (v *CodexVertical) Stream(ctx context.Context, req core.Request) (core.Stre
 }
 
 func (v *CodexVertical) ListModels(ctx context.Context, cred *core.Credential) ([]core.ModelInfo, error) {
-	return v.provider.ListModels(ctx, cred)
+	models, err := v.provider.ListModels(ctx, cred)
+	if err != nil {
+		return nil, err
+	}
+	return withWirePreservation(models, v.provider, cred), nil
 }
 
 func (v *CodexVertical) Refresh(ctx context.Context, record tokenstore.Record) (tokenstore.Record, error) {
@@ -553,15 +557,29 @@ func (v *CopilotVertical) NativeSurfaces(model string) []core.ModelSurface {
 }
 
 func (v *CopilotVertical) Invoke(ctx context.Context, req core.Request) (core.Response, error) {
+	if req.Surface == core.ModelSurfaceResponses {
+		if _, known := v.provider.route(req.Model); !known {
+			return v.provider.invokeResponses(ctx, req)
+		}
+	}
 	return v.provider.Invoke(ctx, req)
 }
 
 func (v *CopilotVertical) Stream(ctx context.Context, req core.Request) (core.StreamIter, error) {
+	if req.Surface == core.ModelSurfaceResponses {
+		if _, known := v.provider.route(req.Model); !known {
+			return v.provider.streamResponses(ctx, req)
+		}
+	}
 	return v.provider.Stream(ctx, req)
 }
 
 func (v *CopilotVertical) ListModels(ctx context.Context, cred *core.Credential) ([]core.ModelInfo, error) {
-	return v.provider.ListModels(ctx, cred)
+	models, err := v.provider.ListModels(ctx, cred)
+	if err != nil {
+		return nil, err
+	}
+	return withWirePreservation(models, v.provider, cred), nil
 }
 
 func (v *CopilotVertical) OAuthDriver() oauthflow.Driver {
@@ -796,22 +814,26 @@ func (v *AnthropicSetupVertical) NativeSurfaces(model string) []core.ModelSurfac
 }
 
 func (v *AnthropicSetupVertical) Invoke(ctx context.Context, req core.Request) (core.Response, error) {
-	if req.Credential != nil && req.Credential.TokenType == "" {
-		req.Credential.TokenType = core.TokenTypeAnthropicSetupToken
-	}
+	req.Credential = anthropicSetupCredential(req.Credential)
 	return v.provider.Invoke(ctx, req)
 }
 
 func (v *AnthropicSetupVertical) Stream(ctx context.Context, req core.Request) (core.StreamIter, error) {
-	if req.Credential != nil && req.Credential.TokenType == "" {
-		req.Credential.TokenType = core.TokenTypeAnthropicSetupToken
-	}
+	req.Credential = anthropicSetupCredential(req.Credential)
 	return v.provider.Stream(ctx, req)
 }
 
 func (v *AnthropicSetupVertical) ListModels(ctx context.Context, cred *core.Credential) ([]core.ModelInfo, error) {
-	if cred != nil && cred.TokenType == "" {
-		cred.TokenType = core.TokenTypeAnthropicSetupToken
+	return v.provider.ListModels(ctx, anthropicSetupCredential(cred))
+}
+
+// Default only this operation's copy: callers can reuse a credential across
+// concurrent requests without the setup-token adapter writing to it.
+func anthropicSetupCredential(credential *core.Credential) *core.Credential {
+	if credential == nil || credential.TokenType != "" {
+		return credential
 	}
-	return v.provider.ListModels(ctx, cred)
+	copy := *credential
+	copy.TokenType = core.TokenTypeAnthropicSetupToken
+	return &copy
 }

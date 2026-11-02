@@ -1,8 +1,8 @@
 github.com/gorilla/websocket v1.5.3 h1:saDtZ6Pbx/0u+bgYQ3q96pZgCzfhKXGPqt7kZ72aNNg=
 github.com/gorilla/websocket v1.5.3/go.mod h1:YR8l580nyteQvAITg2hZ9XVh4b55+EU/adAjf1fMHhE=
-github.com/kayiik/llm-provider-auth v0.0.1 h1:IYq32OeyWQy7ftsbn/phztxM/NpQeY+z2RB6V9izi3c=
-github.com/kayiik/llm-provider-auth v0.0.1/go.mod h1:jfxFEG/xTTyc0XiTgRwq+vr1/0Ch5YXcbps99sfvw2g=
-github.com/kayiik/llm-translate v0.0.3 h1:iibHYy+d3SvVssHpT+FChK1FK1h9cpTRA0qvIl0TZx0=
-github.com/kayiik/llm-translate v0.0.3/go.mod h1:TCmZ3uDwod5ZenNLa07GeA/aMutKKZCJnmfMLvmvl/0=
-github.com/kayiik/llmgw-core v0.0.4 h1:+O4OOa0NKDzh1CbNiy02pR9KVIm7gKWznHjYt42hVQA=
-github.com/kayiik/llmgw-core v0.0.4/go.mod h1:m0bVS5UboC8KtzTVgyl2RJNBnAMlVLc6Q2UWlUv1vp8=
+github.com/kayiik/llm-provider-auth v0.0.2 h1:2+luRSw3V8cef8CF94yRHAuiPGIvMVihflcQKC+sFyM=
+github.com/kayiik/llm-provider-auth v0.0.2/go.mod h1:ZkX5PAVlTomHuglA8dTvrk/inNexe7YQq0Oey+dj8nc=
+github.com/kayiik/llm-translate v0.0.5 h1:uj3YZ96XN/hrCP1n2GS7sZ4G/g/nrjo8sFsWWu3q6Lk=
+github.com/kayiik/llm-translate v0.0.5/go.mod h1:TCmZ3uDwod5ZenNLa07GeA/aMutKKZCJnmfMLvmvl/0=
+github.com/kayiik/llmgw-core v0.0.7 h1:c8Mm/mcxq6xKp+aameDtRwcU7fzV2AriDP4TcmjYa3I=
+github.com/kayiik/llmgw-core v0.0.7/go.mod h1:Q3khvNjmScer2a7J2rvy4t92oMK/wEgx5MH1AbvcAyc=

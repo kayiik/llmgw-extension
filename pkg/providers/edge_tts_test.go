@@ -120,10 +120,12 @@ func TestEdgeTTSSendsTheGatewaysFramesByteForByte(t *testing.T) {
 	}
 	dials, conns, bodies := service.recorded()
 	want := edgeTTSDialed{url: edgeTTSFixtureURL, subprotocols: []string{"synthesize"}, header: http.Header{
-		"User-Agent":    {"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0"},
-		"Origin":        {"chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold"},
-		"Pragma":        {"no-cache"},
-		"Cache-Control": {"no-cache"},
+		"User-Agent":      {"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0"},
+		"Accept-Encoding": {"gzip, deflate, br"},
+		"Accept-Language": {"en-US,en;q=0.9"},
+		"Origin":          {"chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold"},
+		"Pragma":          {"no-cache"},
+		"Cache-Control":   {"no-cache"},
 	}}
 	if !reflect.DeepEqual(dials, []edgeTTSDialed{want}) || len(conns) != 1 || bodies[0].count() != 1 {
 		t.Fatalf("dials = %+v", dials)
