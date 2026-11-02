@@ -24,6 +24,9 @@ func TestCodexRecordedNativeStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Git may check out the fixture with CRLF on Windows. Compare the SSE
+	// adapter's canonical LF frames, independent of the checkout setting.
+	recorded = bytes.ReplaceAll(recorded, []byte("\r\n"), []byte("\n"))
 	terminal := bytes.LastIndex(recorded, []byte("event: response.completed\n"))
 	if terminal < 0 {
 		t.Fatal("recording has no completed event")
