@@ -20,6 +20,7 @@ func TestSelectedExtensionCallCapturesProviderWireWithoutSecretAndCapsAttempts(t
 		if r.Header.Get("Authorization") != "Bearer synthetic-extension-access" {
 			t.Error("outbound provider lost its real authorization header")
 		}
+		_, _ = io.Copy(io.Discard, r.Body)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`)
 	}))
