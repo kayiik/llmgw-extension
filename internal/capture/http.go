@@ -182,10 +182,10 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		req = clone
 	}
 	response, err := t.next.RoundTrip(req)
-	request := sent.snapshot()
-	rec.RequestBytes, rec.RequestBodyBase64, rec.RequestSHA256, rec.RequestTruncated = request.bytes, request.base64, request.sha, request.truncated
-	rec.RequestComplete = req.Body == nil || req.Body == http.NoBody || sent.eof || (req.ContentLength >= 0 && request.bytes == req.ContentLength)
 	finish := func(body snapshot, eof bool) {
+		request := sent.snapshot()
+		rec.RequestBytes, rec.RequestBodyBase64, rec.RequestSHA256, rec.RequestTruncated = request.bytes, request.base64, request.sha, request.truncated
+		rec.RequestComplete = req.Body == nil || req.Body == http.NoBody || request.eof || (req.ContentLength >= 0 && request.bytes == req.ContentLength)
 		rec.ResponseBytes, rec.ResponseBodyBase64, rec.ResponseSHA256, rec.ResponseTruncated = body.bytes, body.base64, body.sha, body.truncated
 		rec.TransportEOF = eof
 		// Some provider streams, including Codex, omit Content-Type. Their
@@ -230,8 +230,10 @@ type snapshot struct {
 	bytes       int64
 	base64, sha string
 	truncated   bool
+	eof         bool
 }
 type bytesReadCloser struct {
+	mu    sync.Mutex
 	body  io.ReadCloser
 	saved bytes.Buffer
 	hash  hash.Hash
@@ -241,6 +243,8 @@ type bytesReadCloser struct {
 
 func (b *bytesReadCloser) Read(buf []byte) (int, error) {
 	n, err := b.body.Read(buf)
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if err == io.EOF {
 		b.eof = true
 	}
@@ -258,10 +262,12 @@ func (b *bytesReadCloser) Read(buf []byte) (int, error) {
 }
 func (b *bytesReadCloser) Close() error { return b.body.Close() }
 func (b *bytesReadCloser) snapshot() snapshot {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.hash == nil {
 		b.hash = sha256.New()
 	}
-	return snapshot{bytes: b.size, base64: base64.StdEncoding.EncodeToString(b.saved.Bytes()), sha: hex.EncodeToString(b.hash.Sum(nil)), truncated: b.size > limit}
+	return snapshot{bytes: b.size, base64: base64.StdEncoding.EncodeToString(b.saved.Bytes()), sha: hex.EncodeToString(b.hash.Sum(nil)), truncated: b.size > limit, eof: b.eof}
 }
 
 type observedBody struct {
