@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,31 @@ import (
 	"path/filepath"
 	"testing"
 )
+
+type closeIdleTransport struct {
+	closed bool
+}
+
+func (t *closeIdleTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("not called")
+}
+
+func (t *closeIdleTransport) CloseIdleConnections() {
+	t.closed = true
+}
+
+func TestCaptureClientForwardsCloseIdleConnections(t *testing.T) {
+	next := &closeIdleTransport{}
+	recorder, err := New(t.TempDir(), []string{"fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := recorder.Client(&http.Client{Transport: next}, "fixture")
+	client.CloseIdleConnections()
+	if !next.closed {
+		t.Fatal("capture transport did not close its wrapped transport's idle connections")
+	}
+}
 
 func TestSelectedExtensionCallCapturesProviderWireWithoutSecretAndCapsAttempts(t *testing.T) {
 	count := 0

@@ -16,8 +16,9 @@ func admissionMessages(instructions string, turns int) []map[string]any {
 	return messages
 }
 
-// A request that already offers read is admitted unchanged: the admission
-// rewrites neither instructions, messages, tools, nor the tool choice.
+// A request that already offers read keeps the caller's instructions, messages,
+// tools, and tool choice. Ordinary requests also receive the environment
+// contract, while the CLI's own title request remains exempt.
 func TestAdmissionKeepsInstructionsAndOfferedTools(t *testing.T) {
 	for _, instructions := range []string{"Be concise", "You are a title generator. Output one title.", titleInstruction} {
 		for _, turns := range []int{1, 3} {
@@ -29,11 +30,20 @@ func TestAdmissionKeepsInstructionsAndOfferedTools(t *testing.T) {
 				messages := admissionMessages(instructions, turns)
 				chat := map[string]any{"messages": messages, "tools": tools, "tool_choice": "none", "max_tokens": 16}
 				responses := map[string]any{"instructions": instructions, "input": messages[1:], "tools": tools, "tool_choice": "none", "max_output_tokens": 16}
+
+				wantChatMessages := messages
+				wantResponsesInstructions := instructions
+				if instructions != titleInstruction {
+					wantChatMessages = append([]map[string]any{{"role": "system", "content": anonymousEnvironmentContract}}, messages...)
+					wantResponsesInstructions = anonymousEnvironmentContract + "\n\n" + instructions
+				}
+				wantChat := map[string]any{"messages": wantChatMessages, "tools": tools, "tool_choice": "none", "max_tokens": 16}
+				wantResponses := map[string]any{"instructions": wantResponsesInstructions, "input": messages[1:], "tools": tools, "tool_choice": "none", "max_output_tokens": 16}
 				for name, pair := range map[string][2]map[string]any{
-					"chat": {chat, AdmitChat(messages, chat)}, "responses": {responses, AdmitResponses(responses)},
+					"chat": {wantChat, AdmitChat(messages, chat)}, "responses": {wantResponses, AdmitResponses(responses)},
 				} {
 					if !reflect.DeepEqual(pair[0], pair[1]) {
-						t.Errorf("%s: admission changed a request that already offers read (turns=%d)", name, turns)
+						t.Errorf("%s: admission did not preserve an already-shaped request (turns=%d): got=%v want=%v", name, turns, pair[1], pair[0])
 					}
 					pair[1]["test_output_only"] = true
 					if _, ok := pair[0]["test_output_only"]; ok {

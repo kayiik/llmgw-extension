@@ -46,23 +46,27 @@ profile; they do not guarantee that upstream still accepts it:
 1. Transport sends `Authorization: Bearer public` (the legacy sentinel).
 2. The default user agent is the captured CLI profile defined by
    `AnonymousUserAgent` in `zen.go`.
-3. Transport sends the client identity header family: `x-opencode-client: cli`,
-   `x-opencode-project` (any non-empty value), and the invocation's session ID
-   repeated in `x-opencode-session`, `x-opencode-session-id`,
-   `x-session-affinity`, and `x-session-id`.
-4. A fresh session ID per invocation survives retries: `ses_` followed by 12 lowercase hex
-   digits that decode to a descending millisecond timestamp and counter, then
-   14 base62 characters.
+3. Transport sends the captured OpenCode identity headers:
+   `x-opencode-client: cli`, `x-opencode-project` (any non-empty value),
+   `x-opencode-session`, `x-opencode-session-id`, and `x-opencode-request`.
+   The two session headers carry the same `ses_*` value. The obsolete
+   `x-session-affinity` and `x-session-id` headers are not emitted.
+4. A fresh session ID per invocation survives retries: `ses_` followed by 12
+   lowercase hex digits that decode to a descending millisecond timestamp and
+   counter, then 14 base62 characters. The per-turn request ID uses `msg_*` and
+   also remains stable across retries of that invocation.
 5. Anonymous upstream requests stream (`stream: true`), including requests
    whose caller expects an aggregated response.
 6. Ordinary requests get a `read` function stub in the wire's own shape (Chat:
    nested `function`; Responses: flat) if tools are absent or a supported tools
    array has no `read` function. Existing tools, instructions, messages and tool
    choice are preserved. Malformed tools values are left for upstream validation.
-7. Title exemption uses containment of the captured CLI instruction in a Chat
-   system/developer string or Responses instructions string, not whole-message
-   equality. Exempt requests retain their tools unchanged. No title-generator
-   preamble is injected; the old exported preamble remains deprecated for source
+7. Title exemption requires whole-string equality with the captured CLI
+   instruction after trimming surrounding whitespace, in a Chat
+   system/developer string or Responses instructions string. Prefixed,
+   suffixed, mutated, and other title-like prompts are ordinary requests. Exempt
+   requests retain their tools unchanged. No title-generator preamble is
+   injected; the old exported preamble remains deprecated for source
    compatibility. The extension never strips tools to bypass a refusal.
 
 The provider ID, credential-none contract and invocation surfaces are retained;
@@ -83,7 +87,8 @@ scoped observations, not ongoing verification or a pinned upstream contract.
 The captured title request succeeded bare; attaching read or search was refused.
 A short title-like prompt was refused bare and succeeded with read. Some
 mutations and section subsets of the captured prompt also succeeded bare, so
-the upstream classifier's exact rule remains unknown. Header presence and
+the upstream classifier's exact rule remains unknown; the extension deliberately
+uses the narrower exact-equality exemption above. Header presence and
 authentication alone did not establish access; the gate also inspected the body.
 
 `ListModels` intersects zero-price metadata with the live catalog. That is

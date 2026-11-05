@@ -69,7 +69,7 @@ func ClassifyResponses(payload map[string]any) RequestKind {
 // including shorter or reworded title-like prompts, is shaped as an ordinary
 // request.
 func explicitTitleInstruction(value string) bool {
-	return strings.Contains(strings.TrimSpace(value), titleInstruction)
+	return strings.TrimSpace(value) == titleInstruction
 }
 
 // titleInstruction is the CLI's own title-generator system prompt, captured
@@ -124,6 +124,47 @@ Your output must be:
 "look at @config.json" -> Config review
 "@App.tsx add dark mode toggle" -> Dark mode toggle in App
 </examples>`
+
+// anonymousEnvironmentContract is the small environment message OpenCode
+// includes ahead of ordinary assistant turns. The gateway cannot know the
+// caller's working tree or platform, so those values stay explicitly unknown
+// rather than describing the extension process as if it were the caller.
+const anonymousEnvironmentContract = `Here is some useful information about the environment you are running in:
+<env>
+Working directory: unknown
+Is directory a git repo: unknown
+Platform: unknown
+Today's date: unknown
+</env>`
+
+func withAnonymousEnvironment(messages []map[string]any) []map[string]any {
+	if len(messages) > 0 && messages[0]["role"] == "system" && messages[0]["content"] == anonymousEnvironmentContract {
+		return slices.Clone(messages)
+	}
+	shaped := make([]map[string]any, 0, len(messages)+1)
+	shaped = append(shaped, map[string]any{"role": "system", "content": anonymousEnvironmentContract})
+	return append(shaped, messages...)
+}
+
+func addAnonymousEnvironmentInstructions(payload map[string]any) {
+	instructions, exists := payload["instructions"]
+	if !exists || instructions == nil {
+		payload["instructions"] = anonymousEnvironmentContract
+		return
+	}
+	text, ok := instructions.(string)
+	if !ok {
+		return
+	}
+	if text == anonymousEnvironmentContract || strings.HasPrefix(text, anonymousEnvironmentContract+"\n\n") {
+		return
+	}
+	if text == "" {
+		payload["instructions"] = anonymousEnvironmentContract
+		return
+	}
+	payload["instructions"] = anonymousEnvironmentContract + "\n\n" + text
+}
 
 // readToolName is the function tool the free tier's admission requires of an
 // ordinary request: the CLI always offers it, so its absence marks a request
@@ -217,9 +258,11 @@ func ensureReadTool(payload map[string]any, stub map[string]any) {
 // treated as read-only.
 func AdmitChat(messages []map[string]any, payload map[string]any) map[string]any {
 	out := cloneMap(payload)
-	out["messages"] = messages
 	if ClassifyChat(messages) == RequestOrdinary {
+		out["messages"] = withAnonymousEnvironment(messages)
 		ensureReadTool(out, chatReadTool())
+	} else {
+		out["messages"] = messages
 	}
 	return out
 }
@@ -228,6 +271,7 @@ func AdmitChat(messages []map[string]any, payload map[string]any) map[string]any
 func AdmitResponses(payload map[string]any) map[string]any {
 	out := cloneMap(payload)
 	if ClassifyResponses(payload) == RequestOrdinary {
+		addAnonymousEnvironmentInstructions(out)
 		ensureReadTool(out, responsesReadTool())
 	}
 	return out

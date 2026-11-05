@@ -72,7 +72,7 @@ func TestZenStreamsResponsesAsTheGatewayRelaysThem(t *testing.T) {
 	}
 	calls := backend.take()
 	upstream := zenJSON(t, map[string]any{
-		"input": "Say hello", "instructions": "Be <brief>", "model": "gpt-fixture",
+		"input": "Say hello", "instructions": zenAnonymousEnvironmentContract + "\n\nBe <brief>", "model": "gpt-fixture",
 		"stream": true, "tools": []any{zenReadResponsesTool()},
 	})
 	if len(calls) != 1 || calls[0].body != upstream {
@@ -123,7 +123,8 @@ func TestZenAssemblesAnAnonymousResponse(t *testing.T) {
 	}
 	calls := backend.take()
 	upstream := zenJSON(t, map[string]any{
-		"input": []any{map[string]any{"content": "Say hello", "role": "user"}}, "model": "gpt-fixture",
+		"input":        []any{map[string]any{"content": "Say hello", "role": "user"}},
+		"instructions": zenAnonymousEnvironmentContract, "model": "gpt-fixture",
 		"stream": true, "tools": []any{zenReadResponsesTool()},
 	})
 	if len(calls) != 1 || calls[0].body != upstream {

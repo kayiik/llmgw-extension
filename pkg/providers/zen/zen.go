@@ -28,11 +28,9 @@ const (
 	DefaultBaseURL     = "https://opencode.ai/zen/v1"
 	DefaultMetadataURL = "https://models.dev/api.json"
 	DefaultProviderID  = "opencode_zen"
-	// AnonymousUserAgent is the User-Agent of the OpenCode CLI whose requests
-	// the inference admission admits: opencode/<channel>/<version>/<client>.
-	// The channel and version are those of the release this contract was
-	// captured from; the admission has not been observed to pin either.
-	AnonymousUserAgent   = "opencode/latest/2.0.32/cli"
+	// AnonymousUserAgent is the User-Agent of the OpenCode CLI release whose
+	// anonymous request contract this package implements.
+	AnonymousUserAgent   = "opencode/1.19.4 ai-sdk/provider-utils/4.0.23 runtime/bun/1.4.4"
 	defaultResponseLimit = 10 << 20
 )
 
@@ -77,8 +75,8 @@ type invocationIdentityKey struct{}
 // InvocationIdentity is the logical OpenCode invocation, independent of any
 // authentication attempt. Keeping it in context makes all retries reuse it.
 //
-// Request is retained for callers; the CLI's current contract no longer sends
-// it, so ApplyInvocationHeaders does not set it.
+// Request is the per-turn OpenCode message identity. It remains stable across
+// retries of one invocation and is sent as x-opencode-request.
 type InvocationIdentity struct {
 	Project, Session, Request, Client, UserAgent string
 }
@@ -133,15 +131,13 @@ func EnsureInvocationIdentity(ctx context.Context, headers http.Header) (context
 	return WithInvocationIdentity(ctx, identity), nil
 }
 
-// ApplyInvocationHeaders sets the identity headers of one invocation as the
-// CLI sends them, including the session under every name the inference
-// admission reads.
+// ApplyInvocationHeaders sets the captured OpenCode identity headers for one
+// invocation.
 func ApplyInvocationHeaders(header http.Header, identity InvocationIdentity) {
 	header.Set("x-opencode-project", identity.Project)
 	header.Set("x-opencode-session", identity.Session)
+	header.Set("x-opencode-request", identity.Request)
 	header.Set("x-opencode-session-id", identity.Session)
-	header.Set("x-session-affinity", identity.Session)
-	header.Set("x-session-id", identity.Session)
 	header.Set("x-opencode-client", identity.Client)
 	header.Set("User-Agent", identity.UserAgent)
 }
@@ -161,7 +157,7 @@ func New(config Config) (*Client, error) {
 	}
 	client := config.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
+		client = NewHTTPClient(30 * time.Second)
 	}
 	now := config.Now
 	if now == nil {

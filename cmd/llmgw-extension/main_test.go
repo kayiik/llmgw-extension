@@ -84,6 +84,16 @@ func TestHTTPServerBoundsOnlyHeadersAndIdleConnections(t *testing.T) {
 	}
 }
 
+func TestZenAnonymousDaemonClientUsesDedicatedTransport(t *testing.T) {
+	client := newZenAnonymousHTTPClient()
+	if client.Timeout != 90*time.Second {
+		t.Fatalf("timeout = %s, want 90s", client.Timeout)
+	}
+	if client.Transport == nil || client.Transport == http.DefaultTransport {
+		t.Fatalf("transport = %T, want the dedicated Zen transport", client.Transport)
+	}
+}
+
 // A daemon without a secret, blanks included, warns that it serves whoever
 // reaches the address it binds, and names that address; one with a secret
 // does not warn.

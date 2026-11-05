@@ -17,7 +17,7 @@ import (
 
 // zenPublicBearer is the legacy anonymous sentinel. The current official
 // /zen proxy strips it before forwarding to inference; it grants no access.
-const zenPublicBearer = "Bearer public"
+const zenPublicBearer = zen.AnonymousAuthorization
 
 // zenMaxResponseBytes is the gateway's bound on a complete Zen response. A
 // stream record has the shared bound, maxStreamRecordWireSize.

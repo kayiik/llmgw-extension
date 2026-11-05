@@ -39,15 +39,21 @@ func TestAnonymousHeaders(t *testing.T) {
 	}
 	for key, want := range map[string]string{
 		"Authorization": "Bearer public", "Content-Type": "application/json",
-		"User-Agent": AnonymousUserAgent, "x-opencode-project": "global", "x-opencode-client": "cli",
+		"User-Agent":         "opencode/1.19.4 ai-sdk/provider-utils/4.0.23 runtime/bun/1.4.4",
+		"x-opencode-project": "global", "x-opencode-client": "cli",
 		"x-opencode-session": "ses_1", "x-opencode-session-id": "ses_1",
-		"x-session-affinity": "ses_1", "x-session-id": "ses_1",
+		"x-opencode-request": "msg_2",
 	} {
 		if got := first.Get(key); got != want {
 			t.Errorf("%s=%q, want %q", key, got, want)
 		}
 	}
-	if second.Get("x-opencode-session") != "ses_3" || second.Get("x-opencode-session-id") != "ses_3" {
+	for _, key := range []string{"x-session-affinity", "x-session-id"} {
+		if got := first.Get(key); got != "" {
+			t.Errorf("obsolete %s=%q, want absent", key, got)
+		}
+	}
+	if second.Get("x-opencode-session") != "ses_3" || second.Get("x-opencode-session-id") != "ses_3" || second.Get("x-opencode-request") != "msg_4" {
 		t.Fatalf("session identities were reused: %v", second)
 	}
 }

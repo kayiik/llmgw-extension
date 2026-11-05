@@ -23,7 +23,8 @@ type ZenConfig struct {
 	// zen.DefaultProviderID, as the gateway does.
 	ProviderID string
 	// Client performs inference. Nil uses a client that times out after 90
-	// seconds.
+	// seconds, with OpenCode's Bun transport profile for anonymous calls and
+	// the standard Go transport for keyed calls.
 	Client *http.Client
 	// CatalogClient lists models. Nil uses a client that times out after 10
 	// seconds, the gateway's bound on catalog requests.
@@ -102,7 +103,7 @@ func NewZen(config ZenConfig) (*Zen, error) {
 		p.providerID = zen.DefaultProviderID
 	}
 	if p.client == nil {
-		p.client = &http.Client{Timeout: 90 * time.Second}
+		p.client = zen.NewHTTPClient(90 * time.Second)
 	}
 	if p.catalogClient == nil {
 		p.catalogClient = &http.Client{Timeout: 10 * time.Second}

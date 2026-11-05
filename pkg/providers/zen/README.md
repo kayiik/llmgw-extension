@@ -44,10 +44,11 @@ superseded by it. Admission now preserves caller intent as described below.
   ordinary requests that do not offer one, it adds a single `read` function tool
    in the wire's shape. Existing `read` tools are retained; malformed tools
    values are left unchanged for upstream validation. The title exemption
-   recognizes containment of the captured CLI instruction in a Chat
-   system/developer string or Responses instructions string, not whole-message
-   equality. Other title-like prompts receive ordinary shaping; the upstream
-   classifier's exact rule is unknown.
+   recognizes only whole-string equality with the captured CLI instruction
+   after trimming surrounding whitespace, in a Chat system/developer string or
+   Responses instructions string. Prefixed, suffixed, mutated, and other
+   title-like prompts receive ordinary shaping; the upstream classifier's exact
+   rule is unknown.
   No title-generator preamble is injected. Nested values remain read-only
   shared values.
 

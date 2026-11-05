@@ -98,26 +98,43 @@ jobs:
             ext=""
             [ "$os" = "windows" ] && ext=".exe"
             name="llmgw-extension_${TAG}_${os}_${arch}"
-            GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="$ldflags" -o "llmgw-extension${ext}" ./cmd/llmgw-extension
-            syft "file:llmgw-extension${ext}" -o "spdx-json=dist/${name}.spdx.json"
+            package_dir="release-package"
+            rm -rf "$package_dir"
+            mkdir "$package_dir"
+            binary="llmgw-extension${ext}"
+            GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="$ldflags" -o "$package_dir/$binary" ./cmd/llmgw-extension
+            cp pkg/providers/antigravity_oauth_profile.LICENSE "$package_dir/antigravity-auth.LICENSE"
+            cp third_party/utls.LICENSE "$package_dir/utls.LICENSE"
+            chmod 0755 "$package_dir/$binary"
+            chmod 0644 "$package_dir/antigravity-auth.LICENSE" "$package_dir/utls.LICENSE"
+            syft "file:$package_dir/$binary" -o "spdx-json=dist/${name}.spdx.json"
             jq --arg created "$BUILD_TIME" --arg namespace "https://spdx.org/spdxdocs/${name}" \
               '.creationInfo.created = $created | .documentNamespace = $namespace' \
               "dist/${name}.spdx.json" > "dist/${name}.spdx.json.tmp"
             mv "dist/${name}.spdx.json.tmp" "dist/${name}.spdx.json"
             if [ "$os/$arch" = "linux/amd64" ]; then
-              output=$(./llmgw-extension version)
+              output=$("$package_dir/$binary" version)
               printf '%s\n' "$output"
               printf '%s\n' "$output" | grep -Fx "llmgw-extension $VERSION"
               printf '%s\n' "$output" | grep -Fx "commit $COMMIT"
               printf '%s\n' "$output" | grep -Fx "build_time $BUILD_TIME"
             fi
+            archive_files=("antigravity-auth.LICENSE" "$binary" "utls.LICENSE")
+            touch -d "$BUILD_TIME" "$package_dir"/*
             if [ "$os" = "windows" ]; then
-              touch -d "$BUILD_TIME" "llmgw-extension${ext}"
-              zip -Xq "dist/${name}.zip" "llmgw-extension${ext}"
+              (
+                cd "$package_dir"
+                zip -Xq "../dist/${name}.zip" "${archive_files[@]}"
+              )
+              mapfile -t archived_files < <(unzip -Z1 "dist/${name}.zip" | LC_ALL=C sort)
             else
-              tar --sort=name --mtime="$BUILD_TIME" --owner=0 --group=0 --numeric-owner -czf "dist/${name}.tar.gz" "llmgw-extension${ext}"
+              tar --sort=name --mtime="$BUILD_TIME" --owner=0 --group=0 --numeric-owner \
+                -C "$package_dir" -czf "dist/${name}.tar.gz" "${archive_files[@]}"
+              mapfile -t archived_files < <(tar -tzf "dist/${name}.tar.gz" | LC_ALL=C sort)
             fi
-            rm -f "llmgw-extension${ext}"
+            expected_files=("antigravity-auth.LICENSE" "$binary" "utls.LICENSE")
+            test "${archived_files[*]}" = "${expected_files[*]}"
+            rm -rf "$package_dir"
           done
           cd dist
           mapfile -t artifacts < <(find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort)

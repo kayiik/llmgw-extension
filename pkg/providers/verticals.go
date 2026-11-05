@@ -731,9 +731,6 @@ type ZenAnonVertical struct {
 }
 
 func NewZenAnonVertical(client *http.Client) (*ZenAnonVertical, error) {
-	if client == nil {
-		client = &http.Client{Timeout: 90 * time.Second}
-	}
 	provider, err := newZenAnonCatalogProvider(ZenConfig{
 		ProviderID: "opencode-zen",
 		Client:     client,

@@ -19,6 +19,14 @@ import (
 
 type zenFixtureVertical struct{ *providers.Zen }
 
+const zenAnonymousEnvironmentContract = `Here is some useful information about the environment you are running in:
+<env>
+Working directory: unknown
+Is directory a git repo: unknown
+Platform: unknown
+Today's date: unknown
+</env>`
+
 func (zenFixtureVertical) Info() extension.ProviderInfo {
 	return extension.ProviderInfo{ID: "zen-fixture", Credential: extension.CredentialNone, Surfaces: []core.ModelSurface{core.ModelSurfaceChatCompletions}}
 }
@@ -149,9 +157,16 @@ func TestZenUsageAndMediaSurviveDaemonAndCoreClient(t *testing.T) {
 							return
 						}
 						for _, field := range []string{contentKey, "tools", "tool_choice", "stream_options"} {
-							if !reflect.DeepEqual(got[field], original[field]) {
-								t.Errorf("upstream %s changed: got=%v want=%v", field, got[field], original[field])
+							want := original[field]
+							if surface == core.ModelSurfaceChatCompletions && field == contentKey {
+								want = append([]any{map[string]any{"role": "system", "content": zenAnonymousEnvironmentContract}}, original[field].([]any)...)
 							}
+							if !reflect.DeepEqual(got[field], want) {
+								t.Errorf("upstream %s changed: got=%v want=%v", field, got[field], want)
+							}
+						}
+						if surface == core.ModelSurfaceResponses && got["instructions"] != zenAnonymousEnvironmentContract {
+							t.Errorf("upstream instructions: got=%v want=%v", got["instructions"], zenAnonymousEnvironmentContract)
 						}
 						if got["model"] != "fixture" || got["stream"] != true {
 							t.Errorf("upstream model/stream: %v / %v", got["model"], got["stream"])

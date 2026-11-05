@@ -17,6 +17,7 @@ import (
 	"github.com/kayiik/llmgw-extension/internal/buildinfo"
 	"github.com/kayiik/llmgw-extension/internal/capture"
 	"github.com/kayiik/llmgw-extension/pkg/providers"
+	"github.com/kayiik/llmgw-extension/pkg/providers/zen"
 	"github.com/kayiik/llmgw-extension/pkg/server"
 )
 
@@ -79,7 +80,7 @@ func main() {
 	srv.Register(edgeV)
 
 	// 5. Zen Anonymous
-	zenV, err := providers.NewZenAnonVertical(capture.Wrap(&http.Client{Timeout: 90 * time.Second}, "opencode_zen_anonymous"))
+	zenV, err := providers.NewZenAnonVertical(newZenAnonymousHTTPClient())
 	if err != nil {
 		log.Fatalf("failed to init zenanon vertical: %v", err)
 	}
@@ -112,6 +113,10 @@ func main() {
 		log.Printf("shutdown error: %v", err)
 	}
 	log.Println("llmgw-extension server stopped")
+}
+
+func newZenAnonymousHTTPClient() *http.Client {
+	return capture.Wrap(zen.NewHTTPClient(90*time.Second), "opencode_zen_anonymous")
 }
 
 // newHTTPServer serves handler on addr. A caller has 10 seconds to send a

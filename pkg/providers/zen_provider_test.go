@@ -83,19 +83,25 @@ func responsesRequest(model, body string, credential *core.Credential) core.Requ
 	return core.Request{Surface: core.ModelSurfaceResponses, Model: model, Body: []byte(body), ContentType: core.ContentTypeJSON, Credential: credential}
 }
 
-// assertZenHeaders checks the headers the gateway sends Zen: JSON, the
-// bearer, the invocation identity under every session name, and accept only
-// where the gateway sets one.
+// assertZenHeaders checks the captured headers the gateway sends Zen: JSON,
+// the bearer, OpenCode's invocation identity, and accept only where the
+// gateway sets one.
 func assertZenHeaders(t *testing.T, header http.Header, authorization, accept string, identity zen.InvocationIdentity) {
 	t.Helper()
 	for key, want := range map[string]string{
 		"Content-Type": "application/json", "Authorization": authorization, "Accept": accept,
 		"X-Opencode-Project": identity.Project, "X-Opencode-Session": identity.Session,
-		"X-Opencode-Session-Id": identity.Session, "X-Session-Affinity": identity.Session, "X-Session-Id": identity.Session,
-		"X-Opencode-Client": identity.Client, "User-Agent": identity.UserAgent, "Copilot-Vision-Request": "",
+		"X-Opencode-Session-Id": identity.Session,
+		"X-Opencode-Request":    identity.Request, "X-Opencode-Client": identity.Client,
+		"User-Agent": identity.UserAgent, "Copilot-Vision-Request": "",
 	} {
 		if got := header.Get(key); got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	for _, key := range []string{"X-Session-Affinity", "X-Session-Id"} {
+		if got := header.Get(key); got != "" {
+			t.Errorf("obsolete %s = %q, want absent", key, got)
 		}
 	}
 }
@@ -164,10 +170,13 @@ func TestZenShapesAnonymousChatAsTheGatewayDoes(t *testing.T) {
 	defer server.Close()
 	provider := newTestZen(t, server, nil)
 	body := `{"model":"ignored","stream":false,"max_tokens":64,"response_format":{"type":"text"},"_affinity_key":"a","tools":[],"messages":[{"role":"user","content":"Say <hello> & more"}]}`
-	// Invoke and Stream preserve the caller's messages and add the admission's
-	// read tool to the caller's empty list.
+	// Invoke and Stream preserve the caller's messages after the admission's
+	// environment message and add its read tool to the caller's empty list.
 	upstream := zenJSON(t, map[string]any{
-		"max_tokens": 64, "messages": []any{map[string]any{"content": "Say <hello> & more", "role": "user"}},
+		"max_tokens": 64, "messages": []any{
+			map[string]any{"content": zenAnonymousEnvironmentContract, "role": "system"},
+			map[string]any{"content": "Say <hello> & more", "role": "user"},
+		},
 		"model": "big-pickle", "stream": true, "tools": []any{zenReadChatTool()},
 	})
 	streamed := upstream

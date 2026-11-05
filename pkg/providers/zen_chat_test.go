@@ -115,6 +115,7 @@ func TestZenServesAnonymousMuseChatOverResponses(t *testing.T) {
 			map[string]any{"content": "turn two", "role": "assistant"},
 			map[string]any{"content": "turn three", "role": "user"},
 		},
+		"instructions":      zenAnonymousEnvironmentContract,
 		"max_output_tokens": 2048, "model": "muse-spark-fixture",
 		"reasoning": map[string]any{"effort": "minimal"}, "stream": true,
 		"tools": []any{zenReadResponsesTool()},
@@ -165,9 +166,20 @@ func TestZenServesKeyedChatOverResponsesAndRetriesARejectedSampling(t *testing.T
 	if len(calls) != 2 || calls[0].body != first || calls[1].body != strings.Replace(first, `,"temperature":0.2`, "", 1) {
 		t.Fatalf("upstream = %+v", calls)
 	}
-	for _, key := range []string{"X-Opencode-Session", "X-Opencode-Session-Id", "X-Session-Affinity", "X-Session-Id"} {
-		if calls[0].header.Get(key) == "" || calls[0].header.Get(key) != calls[1].header.Get(key) {
-			t.Fatalf("%s changed across the retry", key)
+	requestID := calls[0].header.Get("X-Opencode-Request")
+	if !strings.HasPrefix(requestID, "msg_") || calls[1].header.Get("X-Opencode-Request") != requestID {
+		t.Fatalf("Responses retry request IDs = %q, %q; want one stable msg_* ID", requestID, calls[1].header.Get("X-Opencode-Request"))
+	}
+	sessionID := calls[0].header.Get("X-Opencode-Session")
+	if !strings.HasPrefix(sessionID, "ses_") || calls[1].header.Get("X-Opencode-Session") != sessionID {
+		t.Fatalf("Responses retry session IDs = %q, %q; want one stable ses_* ID", sessionID, calls[1].header.Get("X-Opencode-Session"))
+	}
+	if calls[0].header.Get("X-Opencode-Session-Id") != sessionID || calls[1].header.Get("X-Opencode-Session-Id") != sessionID {
+		t.Fatalf("Responses retry session-id aliases do not match %q", sessionID)
+	}
+	for _, key := range []string{"X-Session-Affinity", "X-Session-Id"} {
+		if calls[0].header.Get(key) != "" || calls[1].header.Get(key) != "" {
+			t.Fatalf("obsolete %s was emitted across the Responses retry", key)
 		}
 	}
 }
