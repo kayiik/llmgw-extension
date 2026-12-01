@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/kayiik/llm-provider-auth v0.0.2
-	github.com/kayiik/llm-translate v0.0.5
+	github.com/kayiik/llm-translate v0.0.7
 	github.com/kayiik/llmgw-core v0.0.7
 	github.com/refraction-networking/utls v1.8.2
 )
