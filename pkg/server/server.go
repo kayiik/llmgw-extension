@@ -22,6 +22,15 @@ import (
 	"github.com/kayiik/llmgw-extension/internal/capture"
 )
 
+// maxRequestBodyBytes is the largest inbound body an invoke or stream may
+// carry: a provider request, capped at the same 64 MiB the gateway and the
+// upstream responses already use. maxControlBodyBytes caps the small JSON
+// control bodies — refresh and OAuth — which carry only token records.
+const (
+	maxRequestBodyBytes = 64 << 20
+	maxControlBodyBytes = 1 << 20
+)
+
 type Vertical interface {
 	core.Provider
 	Info() extension.ProviderInfo
@@ -89,6 +98,40 @@ func (s *Server) authorized(r *http.Request) bool {
 func writeUnauthorized(w http.ResponseWriter) {
 	w.Header().Set("WWW-Authenticate", "Bearer")
 	writeRefusal(w, http.StatusUnauthorized, "unauthorized")
+}
+
+// writeBodyRefusal answers a body that could not be read: 413 when it
+// passed the daemon's cap, 400 for anything else, with the message the
+// caller would have got for that failure.
+func writeBodyRefusal(w http.ResponseWriter, err error, invalid string) {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		writeRefusal(w, http.StatusRequestEntityTooLarge, "request body too large")
+		return
+	}
+	writeRefusal(w, http.StatusBadRequest, invalid)
+}
+
+// readRequestBody reads an invoke or stream body of at most
+// maxRequestBodyBytes, answering 413 when the caller sends more instead of
+// reading an unbounded body into memory.
+func readRequestBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBodyBytes))
+	if err != nil {
+		writeBodyRefusal(w, err, "failed to read body")
+		return nil, false
+	}
+	return body, true
+}
+
+// decodeControlBody decodes a refresh or OAuth JSON body of at most
+// maxControlBodyBytes, answering 413 when the caller sends more.
+func decodeControlBody[T any](w http.ResponseWriter, r *http.Request, dst *T) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxControlBodyBytes)).Decode(dst); err != nil {
+		writeBodyRefusal(w, err, "invalid request")
+		return false
+	}
+	return true
 }
 
 // writeRefusal answers a request the daemon refuses before any provider
@@ -252,9 +295,8 @@ func (s *Server) handleInvoke(w http.ResponseWriter, r *http.Request, v Vertical
 		writeRefusal(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		writeRefusal(w, http.StatusBadRequest, "failed to read body")
+	body, ok := readRequestBody(w, r)
+	if !ok {
 		return
 	}
 	req := core.Request{
@@ -284,9 +326,8 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, v Vertical
 		writeRefusal(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		writeRefusal(w, http.StatusBadRequest, "failed to read body")
+	body, ok := readRequestBody(w, r)
+	if !ok {
 		return
 	}
 	req := core.Request{
@@ -352,8 +393,7 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request, v Vertica
 		return
 	}
 	var req extension.RefreshRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeRefusal(w, http.StatusBadRequest, "invalid request")
+	if !decodeControlBody(w, r, &req) {
 		return
 	}
 	refreshed, err := refreshable.Refresh(r.Context(), req.Record)
@@ -391,8 +431,7 @@ func (s *Server) handleOAuth(w http.ResponseWriter, r *http.Request, v Vertical,
 			return
 		}
 		var req extension.OAuthStartRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeRefusal(w, http.StatusBadRequest, "invalid request")
+		if !decodeControlBody(w, r, &req) {
 			return
 		}
 		auth, err := driver.Start(r.Context(), oauthflow.StartRequest{
@@ -419,8 +458,7 @@ func (s *Server) handleOAuth(w http.ResponseWriter, r *http.Request, v Vertical,
 			return
 		}
 		var req extension.OAuthPollRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeRefusal(w, http.StatusBadRequest, "invalid request")
+		if !decodeControlBody(w, r, &req) {
 			return
 		}
 		pollResult, err := deviceDriver.Poll(r.Context(), req.Flow)
@@ -443,8 +481,7 @@ func (s *Server) handleOAuth(w http.ResponseWriter, r *http.Request, v Vertical,
 			return
 		}
 		var req extension.OAuthExchangeRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeRefusal(w, http.StatusBadRequest, "invalid request")
+		if !decodeControlBody(w, r, &req) {
 			return
 		}
 		record, err := codeDriver.Exchange(r.Context(), req.Flow, req.Code)

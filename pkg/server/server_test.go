@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -800,5 +801,60 @@ func TestServerServesCopilotWithTheHostsGitHubLoginWhenAsked(t *testing.T) {
 	})
 	if authorization, _ := exchanged.Load().(string); !ghRan() || authorization != "token "+fixtureGhToken {
 		t.Fatalf("gh ran: %t, session exchange authorized with %q (invoke: %v); want the gh CLI's token", ghRan(), authorization, err)
+	}
+}
+
+// Inbound bodies are capped before a provider runs: an invoke or stream
+// body past 64 MiB, and a refresh or OAuth body past 1 MiB, are refused
+// with 413 and a JSON body. A refresh body just under its cap still reaches
+// the provider.
+func TestServerRefusesOversizedBodies(t *testing.T) {
+	daemon := server.NewServer("")
+	daemon.Register(&fakeVertical{})
+	httpServer := httptest.NewServer(daemon.Handler())
+	defer httpServer.Close()
+	post := func(t *testing.T, path string, body []byte) (int, string) {
+		t.Helper()
+		request, err := http.NewRequest(http.MethodPost, httpServer.URL+extension.PathPrefix+path, bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Content-Type", core.ContentTypeJSON)
+		request.Header.Set(extension.HeaderSurface, string(core.ModelSurfaceChatCompletions))
+		request.Header.Set(extension.HeaderModel, "m")
+		response, err := httpServer.Client().Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		answer, err := io.ReadAll(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response.StatusCode, strings.TrimSpace(string(answer))
+	}
+	for _, path := range []string{"fake/invoke", "fake/stream"} {
+		if status, body := post(t, path, make([]byte, (64<<20)+1)); status != http.StatusRequestEntityTooLarge ||
+			body != `{"error":"request body too large"}` {
+			t.Errorf("%s with a 64 MiB+1 body: %d %q; want 413 with {\"error\":\"request body too large\"}", path, status, body)
+		}
+	}
+	for _, path := range []string{"fake/refresh", "fake/oauth/start", "fake/oauth/poll", "fake/oauth/exchange"} {
+		// Valid JSON past the cap: the decoder must read the whole value,
+		// so the cap — not a syntax error — is what refuses it. (A body
+		// that is malformed first is refused with 400 instead, as before.)
+		oversized := append([]byte(`{"padding":"`), bytes.Repeat([]byte("x"), (1<<20)+1)...)
+		oversized = append(oversized, []byte(`"}`)...)
+		if status, body := post(t, path, oversized); status != http.StatusRequestEntityTooLarge ||
+			body != `{"error":"request body too large"}` {
+			t.Errorf("%s with a 1 MiB+1 body: %d %q; want 413 with {\"error\":\"request body too large\"}", path, status, body)
+		}
+	}
+	// A refresh body just under the cap still reaches the provider: the
+	// record comes back renewed.
+	refresh := []byte(`{"record":{"access_token":"access"}}`)
+	refresh = append(refresh, bytes.Repeat([]byte(" "), (1<<20)-1-len(refresh))...)
+	if status, body := post(t, "fake/refresh", refresh); status != http.StatusOK || !strings.Contains(body, `"access-2"`) {
+		t.Errorf("refresh just under 1 MiB: %d %q; want 200 with the renewed record", status, body)
 	}
 }
