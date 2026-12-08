@@ -93,3 +93,8 @@ jobs:
           LLMGW_API_KEY: ci-nonsecret-placeholder
           LLMGW_CREDENTIAL_ENCRYPTION_KEY: ci-nonsecret-placeholder
         run: docker compose config --quiet
+
+      - name: Check version pins agree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/check-pins.sh
