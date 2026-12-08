@@ -16,7 +16,7 @@ It encapsulates integrations that rely on client impersonation, undocumented ups
 ## Architecture
 
 - **Stateless:** The daemon does not persist caller/account credentials or configuration and has no SQLite database. Its source and binary include publicly distributed OAuth application metadata. The optional host GitHub login is described below.
-- **HTTP + SSE API:** Uses port `18888`, binding to loopback by default for local binaries and `0.0.0.0` in the container. Requests require the shared secret only when a nonempty `LLMGW_EXTENSION_SECRET` or `-secret` is configured, as in the examples below.
+- **HTTP + SSE API:** Uses port `18888`, binding to loopback by default for local binaries and `0.0.0.0` in the container. Requests require the shared secret when a nonempty `LLMGW_EXTENSION_SECRET` or `-secret` is configured, as in the examples below. A daemon bound to a non-loopback address refuses to start without one — set a secret, or bind loopback (`-host 127.0.0.1`); there is no opt-out. A loopback-only daemon without a secret still starts, with a warning, so local development does not need one.
 - **Gateway Delegator:** `llm-gateway` delegates calls to the extension when configured.
 
 ---

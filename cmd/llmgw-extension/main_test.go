@@ -96,14 +96,42 @@ func TestZenAnonymousDaemonClientUsesDedicatedTransport(t *testing.T) {
 
 // A daemon without a secret, blanks included, warns that it serves whoever
 // reaches the address it binds, and names that address; one with a secret
-// does not warn.
+// does not warn. The warning only ever names a loopback bind: a non-loopback
+// bind without a secret refuses to start instead (see
+// TestEmptySecretRefusedOnNonLoopbackBind).
 func TestSecretWarningNamesTheBoundAddress(t *testing.T) {
 	for _, secret := range []string{"", " \t"} {
-		if warning := secretWarning(secret, "0.0.0.0:18888"); !strings.Contains(warning, "the daemon on 0.0.0.0:18888 serves any caller") {
+		if warning := secretWarning(secret, "127.0.0.1:18888"); !strings.Contains(warning, "the daemon on 127.0.0.1:18888 serves any caller") {
 			t.Errorf("secret %q: warning %q", secret, warning)
 		}
 	}
-	if warning := secretWarning("fixture-secret", "0.0.0.0:18888"); warning != "" {
+	if warning := secretWarning("fixture-secret", "127.0.0.1:18888"); warning != "" {
 		t.Errorf("warning with a secret: %q", warning)
+	}
+}
+
+// A daemon without a secret refuses to start on any host the network can
+// reach — 0.0.0.0 as in the container image, an empty host, which listens
+// on every interface, a LAN address, or a name that is not loopback — and
+// the refusal names the host and the way out. A loopback bind keeps working
+// without a secret, and any bind works with one.
+func TestEmptySecretRefusedOnNonLoopbackBind(t *testing.T) {
+	for _, host := range []string{"0.0.0.0", "", "::", "192.168.1.10", "example.com"} {
+		for _, secret := range []string{"", " \t"} {
+			if err := requireSecret(secret, host); err == nil || !strings.Contains(err.Error(), `"`+host+`"`) ||
+				!strings.Contains(err.Error(), "-host 127.0.0.1") {
+				t.Errorf("secret %q on host %q: err = %v; want a refusal naming the host and the loopback bind", secret, host, err)
+			}
+		}
+	}
+	for _, host := range []string{"127.0.0.1", "127.0.0.2", "::1", "localhost"} {
+		if err := requireSecret("", host); err != nil {
+			t.Errorf("empty secret on loopback host %q: err = %v; want to start", host, err)
+		}
+	}
+	for _, host := range []string{"127.0.0.1", "0.0.0.0", ""} {
+		if err := requireSecret("fixture-secret", host); err != nil {
+			t.Errorf("secret on host %q: err = %v; want to start", host, err)
+		}
 	}
 }

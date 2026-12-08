@@ -34,6 +34,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// A daemon bound where the network can reach it must have a secret:
+	// without one it would serve any caller, unauthenticated.
+	if err := requireSecret(start.secret, start.host); err != nil {
+		log.Fatal(err)
+	}
 	if os.Getenv("LLMGW_CAPTURE_DIR") != "" && start.secret == "" {
 		log.Fatal("selected extension capture requires the existing shared secret")
 	}
@@ -137,14 +142,40 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 // secretWarning is the warning a daemon without a shared secret logs, or
 // empty when it has one. It names the address the daemon binds, because
 // every caller that can reach that address is served: on a loopback address
-// the host's own processes, on 0.0.0.0, as in the container image, anyone
-// on the network. The server trims the secret, so blanks are no secret.
+// the host's own processes. A non-loopback bind without a secret never
+// reaches this warning: requireSecret refuses that start first. The server
+// trims the secret, so blanks are no secret.
 func secretWarning(secret, addr string) string {
 	if strings.TrimSpace(secret) != "" {
 		return ""
 	}
 	return "WARNING: running without a shared secret (-secret or LLMGW_EXTENSION_SECRET); " +
 		"the daemon on " + addr + " serves any caller that can reach it, unauthenticated"
+}
+
+// isLoopbackHost reports whether host binds loopback only: an IP in
+// 127.0.0.0/8 or ::1, or the name "localhost". Any other host — including an
+// empty one, which listens on every interface, and a name this process does
+// not resolve — is treated as reachable from the network.
+func isLoopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// requireSecret refuses a start with no shared secret on a host the network
+// can reach: without one the daemon would serve any caller, unauthenticated.
+// A loopback bind keeps working without a secret, with only the warning, so
+// local development does not need one. There is no opt-out: set a secret,
+// or bind loopback.
+func requireSecret(secret, host string) error {
+	if strings.TrimSpace(secret) != "" || isLoopbackHost(host) {
+		return nil
+	}
+	return fmt.Errorf("refusing to start without a shared secret (-secret or LLMGW_EXTENSION_SECRET) "+
+		"on non-loopback host %q: set a secret, or bind loopback (-host 127.0.0.1)", host)
 }
 
 // settings are what the daemon starts with: its flags, which the
