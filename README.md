@@ -76,15 +76,15 @@ The extension follows semantic versioning. Release tags use `vMAJOR.MINOR.PATCH`
 container tags omit the leading `v`.
 
 - Native binaries and checksums: the repository's GitHub Releases page.
-- Container: `ghcr.io/kayiik/llmgw-extension:0.0.4`.
+- Container: `ghcr.io/kayiik/llmgw-extension:0.0.8`.
 - Runtime identity: `llmgw-extension version`.
 
 The repository and container are private. Authenticate with GitHub before
 downloading either one.
 
-### Compatibility for 0.0.4
+### Compatibility for 0.0.8
 
-- `llm-gateway 0.0.1` or later; the gateway forwards the Codex OAuth client
+- `llm-gateway 0.0.4` or later; the current matching release is `0.0.11`. The gateway forwards the Codex OAuth client
   its operator configures, sends Codex Responses requests natively, and sends
   each provider's timeout, which this release applies to the provider;
   without one, a provider's answer may take 300 seconds to begin and pause as
@@ -97,9 +97,9 @@ downloading either one.
   Google Antigravity a `response_format` too, which this release sends as
   their structured output; and marks a daemon older than this release as
   needing an update
-- `llmgw-core 0.0.3`
-- `llm-provider-auth 0.0.1`
-- `llm-translate 0.0.2`
+- `llmgw-core 0.0.7`
+- `llm-provider-auth 0.0.2`
+- `llm-translate 0.0.7`
 
 See the repository's GitHub Releases page for release contents. The image and
 dependency pins above describe the checked-in release examples, not a snapshot

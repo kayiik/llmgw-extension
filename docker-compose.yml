@@ -1,6 +1,6 @@
 services:
   gateway:
-    image: ghcr.io/kayiik/llm-gateway:0.0.4
+    image: ghcr.io/kayiik/llm-gateway:0.0.11
     container_name: llmgw
     restart: unless-stopped
     ports:
@@ -22,7 +22,7 @@ services:
       - extension
 
   extension:
-    image: ghcr.io/kayiik/llmgw-extension:0.0.4
+    image: ghcr.io/kayiik/llmgw-extension:0.0.8
     container_name: llmgw-extension
     restart: unless-stopped
     environment:
