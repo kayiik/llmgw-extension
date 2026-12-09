@@ -3,7 +3,10 @@
 # go.mod must agree with each other, and the extension's own pin must not
 # lag the latest release. That is the drift this repo already shipped once:
 # README and compose both said 0.0.4 while the repo was at 0.0.8, so a new
-# user following them deployed a four-release-old image.
+# user following them deployed a four-release-old image. The same lag check
+# also covers the family dependency pins (llmgw-core, llm-provider-auth,
+# llm-translate): llm-translate sat at 0.0.7 while 0.0.9 was latest, and
+# the old script never noticed because it only checked the extension pin.
 #
 # Usage: scripts/check-pins.sh
 # It needs no network for the consistency checks. The lag check reads the
@@ -61,5 +64,22 @@ fi
 if older "$readme_ext" "$latest"; then
 	fail "extension pin $readme_ext lags the latest release $latest; bump README.md and docker-compose.yml"
 fi
+
+# Each family dependency pin must not lag that module's latest release.
+for module in llmgw-core llm-provider-auth llm-translate; do
+	dep_pin=$(pick go.mod "^[[:space:]]*github.com/kayiik/$module v\\([0-9][0-9.]*\\).*")
+	dep_latest=""
+	if command -v gh >/dev/null 2>&1; then
+		dep_latest=$(gh api "repos/kayiik/$module/releases" --jq '.[0].tag_name' 2>/dev/null || true)
+	fi
+	dep_latest=${dep_latest#v}
+	if [ -z "$dep_latest" ]; then
+		printf 'check-pins: warning: could not determine the latest release of %s; skipping its lag check\n' "$module" >&2
+		continue
+	fi
+	if older "$dep_pin" "$dep_latest"; then
+		fail "$module pin $dep_pin lags the latest release $dep_latest; bump go.mod and README.md"
+	fi
+done
 
 printf 'check-pins: ok (extension %s, gateway %s, latest release %s)\n' "$readme_ext" "$compose_gw" "$latest"
