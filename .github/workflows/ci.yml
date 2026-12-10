@@ -1,17 +1,21 @@
 name: ci
 
 on:
-  push:
-    branches: ["**"]
   pull_request:
+    branches: [main]
   workflow_call: {}
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   go:
     name: build / vet / test
+    timeout-minutes: 45
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -70,6 +74,7 @@ jobs:
 
   definitions:
     name: workflow / container validation
+    timeout-minutes: 15
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -98,3 +103,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/check-pins.sh
+
