@@ -203,9 +203,12 @@ func (p *Zen) fetch(ctx context.Context, endpoint string, header http.Header, pr
 		return nil, core.NewConfigurationError("OpenCode Zen could not request "+document, err)
 	}
 	request.Header = header
+	trace := &zenCatalogTrace{}
+	request = request.WithContext(trace.attach(ctx))
+	started := time.Now()
 	response, err := p.catalogClient.Do(request)
 	if err != nil {
-		return nil, zenCatalogTransportFailure(ctx, prefix, "OpenCode Zen could not reach "+document, err)
+		return nil, zenCatalogTransportFailure(ctx, prefix, "OpenCode Zen could not reach "+document, trace.diagnose(endpoint, err, time.Since(started)))
 	}
 	defer response.Body.Close()
 	if status := response.StatusCode; status < http.StatusOK || status >= http.StatusMultipleChoices {
