@@ -151,6 +151,21 @@ occurs before returning a stream. Keyed 403s are not labelled anonymous. A
 refusal therefore may terminate an ordered route, and a healthy daemon or a
 transient-only circuit cannot be relied on to suppress repeated Zen selection.
 
+Anonymous transport falls back to the ambient proxy when direct egress fails
+before any request byte is sent (a refused or timed-out dial, or a TLS
+handshake that never completes): the same anonymous-shaped request is sent
+once through the proxy, still with the Bun TLS profile — the fallback dial
+performs the proxy CONNECT itself and runs the Bun handshake over the tunnel,
+because Go's Transport never applies its Proxy when a custom DialTLSContext
+is set. A response of any kind, including a refusal, is never retried, so a
+request the origin already answered is never sent twice. When both paths
+fail, the error names both failures. Anonymous inference waits at most 120
+seconds for an answer to begin, and between reads; a hung upstream therefore
+fails with a wait error instead of holding the invoke for the gateway's
+300-second extension default. A failed anonymous catalog read publishes
+nothing: the anonymous catalog is the only source of anonymous models, and
+the models.dev snapshot alone never admits one.
+
 ### Suggested availability and migration policy (not implemented)
 
 Do not silently disable existing routes or change credential-none to a required

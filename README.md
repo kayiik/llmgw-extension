@@ -99,7 +99,7 @@ downloading either one.
   needing an update
 - `llmgw-core 0.0.7`
 - `llm-provider-auth 0.0.2`
-- `llm-translate 0.0.9`
+- `llm-translate 0.0.10`
 
 See the repository's GitHub Releases page for release contents. The image and
 dependency pins above describe the checked-in release examples, not a snapshot

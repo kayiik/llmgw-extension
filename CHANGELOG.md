@@ -9,6 +9,21 @@ Release artifacts, image digests and published notes remain on the
 
 ## [Unreleased]
 
+### Fixed
+
+- Anonymous OpenCode Zen requests no longer fail outright on a host
+  without direct egress: when the direct connection fails before any
+  request byte is sent, the same anonymous-shaped request is retried
+  once through the ambient proxy, still with the Bun TLS profile, and
+  the two failures are reported together when both paths fail. A
+  response of any kind is never retried. Anonymous inference now also
+  fails promptly on a hung upstream instead of waiting out the
+  gateway's 300-second extension default: the wait for an answer to
+  begin, and between reads, is capped at 120 seconds for anonymous
+  Zen only. Keyed requests are unchanged. A failed anonymous catalog
+  read still publishes nothing: models are only listed from the
+  anonymous catalog, never from the models.dev snapshot alone.
+
 ### Changed
 
 - A daemon bound to a non-loopback address now refuses to start without a
@@ -20,11 +35,14 @@ Release artifacts, image digests and published notes remain on the
   OAuth JSON bodies at 1 MiB. Oversized bodies are refused with 413
   before any provider runs.
 - The documented version pins are current again: extension 0.0.8,
-  `llm-gateway` 0.0.11, `llmgw-core` 0.0.7, `llm-translate` 0.0.7,
-  `llm-provider-auth` 0.0.2. A CI check (`scripts/check-pins.sh`, in the
-  `definitions` job) now fails when the pins in README.md,
-  docker-compose.yml, and go.mod disagree, or when the extension pin
-  lags the latest release.
+  `llm-gateway` 0.0.11, `llmgw-core` 0.0.7, `llm-translate` 0.0.10,
+  `llm-provider-auth` 0.0.2. The extension now runs on
+  `llm-translate` v0.0.10; v0.0.9 was adopted in #17 but never
+  recorded — the line above still said 0.0.7. The CI pin check
+  (`scripts/check-pins.sh`, in the `definitions` job) now fails when
+  a dependency pin lags the latest release, as well as when the pins
+  in README.md, docker-compose.yml, and go.mod disagree or the
+  extension pin lags the latest release.
 
 ## [0.0.8] - 2026-12-07
 

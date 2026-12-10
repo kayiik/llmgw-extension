@@ -248,3 +248,38 @@ func TestZenListModelsFailuresNameTheirDocument(t *testing.T) {
 		})
 	}
 }
+
+func TestZenAnonymousListModelsFailsHonestlyWhenTheLiveCatalogIsUnreachable(t *testing.T) {
+	t.Parallel()
+	metadata := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, zenMetadataFixture)
+	}))
+	defer metadata.Close()
+	live := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, zenLiveFixture)
+	}))
+	liveURL := live.URL
+	live.Close() // the live catalog is gone before the listing starts
+
+	provider, err := NewZen(ZenConfig{
+		BaseURL: liveURL + "/zen/v1", MetadataURL: metadata.URL + "/metadata",
+		CatalogClient: &http.Client{Timeout: 5 * time.Second},
+		Now:           func() time.Time { return zenFixtureNow },
+		NewID:         func(prefix string) (string, error) { return prefix + "_fixture", nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	models, err := provider.ListModels(context.Background(), nil)
+	if err == nil {
+		t.Fatalf("models = %+v, want an error, never the models.dev-only snapshot", models)
+	}
+	if len(models) != 0 {
+		t.Fatalf("models = %+v, want nothing published when the anonymous catalog cannot be read", models)
+	}
+	var failure *core.ProviderError
+	var catalog *CatalogError
+	if !errors.As(err, &failure) || !errors.As(err, &catalog) || catalog.Code != "transport_error" || failure.Class != core.ProviderErrorTransport {
+		t.Fatalf("err = %#v, want a transport_error naming the unreachable catalog", err)
+	}
+}

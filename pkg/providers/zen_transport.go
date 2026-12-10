@@ -10,8 +10,10 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"time"
 
 	core "github.com/kayiik/llmgw-core"
+	"github.com/kayiik/llmgw-core/extension"
 	"github.com/kayiik/llmgw-extension/pkg/providers/zen"
 )
 
@@ -95,8 +97,22 @@ func zenEncode(payload map[string]any) ([]byte, error) {
 	return bytes.TrimRight(buffer.Bytes(), "\n"), nil
 }
 
+// anonymousInferenceWait caps how long an anonymous Zen answer may take to
+// begin, and then pause between two reads. The gateway's data-plane timeout
+// is 120 seconds, and a healthy free-tier answer begins far sooner; without
+// a cap of its own, a hung anonymous upstream would hold an invoke for the
+// gateway's 300-second extension default. Keyed requests keep the timeout
+// the caller sent: a paid key may legitimately wait longer. Tests may lower
+// it; production code must not.
+var anonymousInferenceWait = 120 * time.Second
+
 // post sends payload to path. The response is open whatever its status.
 func (p *Zen) post(ctx context.Context, path string, header http.Header, payload map[string]any) (*http.Response, error) {
+	if header.Get("Authorization") == zenPublicBearer {
+		if wait := extension.TimeoutFrom(ctx); wait <= 0 || wait > anonymousInferenceWait {
+			ctx = extension.WithTimeout(ctx, anonymousInferenceWait)
+		}
+	}
 	body, err := zenEncode(payload)
 	if err != nil {
 		return nil, zenFailure(ctx, &InvocationError{Msg: "the OpenCode Zen request could not be encoded", Cause: err, class: core.ProviderErrorInvalidRequest})
