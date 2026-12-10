@@ -11,6 +11,21 @@ Release artifacts, image digests and published notes remain on the
 
 ### Fixed
 
+- The OpenCode Zen catalog client no longer shares the process-wide
+  default HTTP transport, and it resolves the ambient proxy fresh on
+  every request instead of once per process: the standard library
+  caches the proxy environment after its first use, so a daemon
+  started while the proxy was mid-restart kept a stale proxy for its
+  whole lifetime while fresh processes read the current environment
+  and succeeded — the verified mechanism behind the one wedged catalog
+  fetch that only a restart cleared. A failed catalog fetch now also
+  reports which stage stalled — resolving the host, connecting, the
+  TLS handshake, or waiting for response headers — with the proxy it
+  used and how long it ran, so the next wedged fetch reads as client,
+  proxy, or upstream instead of only a 10-second timeout. The catalog
+  client itself is unchanged in budget: 10 seconds overall, with a
+  5-second dial, a 5-second TLS handshake, and an 8-second wait for
+  response headers. No operator action.
 - Anonymous OpenCode Zen requests no longer fail outright on a host
   without direct egress: when the direct connection fails before any
   request byte is sent, the same anonymous-shaped request is retried

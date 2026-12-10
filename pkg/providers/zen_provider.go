@@ -27,7 +27,11 @@ type ZenConfig struct {
 	// the standard Go transport for keyed calls.
 	Client *http.Client
 	// CatalogClient lists models. Nil uses a client that times out after 10
-	// seconds, the gateway's bound on catalog requests.
+	// seconds, the gateway's bound on catalog requests, on its own
+	// transport with a 5-second dial, a 5-second TLS handshake and an
+	// 8-second wait for response headers — never the process-shared
+	// default transport, so a wedged shared pool cannot stall catalog
+	// fetches while a fresh client succeeds.
 	CatalogClient *http.Client
 	// Models returns the row a product's catalog holds for a model, as
 	// ListModels returned it. Zen serves the model on the surfaces the row
@@ -106,7 +110,7 @@ func NewZen(config ZenConfig) (*Zen, error) {
 		p.client = zen.NewHTTPClient(90 * time.Second)
 	}
 	if p.catalogClient == nil {
-		p.catalogClient = &http.Client{Timeout: 10 * time.Second}
+		p.catalogClient = newZenCatalogClient()
 	}
 	if p.now == nil {
 		p.now = time.Now
