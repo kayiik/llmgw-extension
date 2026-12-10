@@ -22,7 +22,7 @@ Release artifacts, image digests and published notes remain on the
   begin, and between reads, is capped at 120 seconds for anonymous
   Zen only. Keyed requests are unchanged. A failed anonymous catalog
   read still publishes nothing: models are only listed from the
-  anonymous catalog, never from the models.dev snapshot alone.
+  anonymous catalog, never from the models.dev snapshot alone (#18).
 
 ### Changed
 
