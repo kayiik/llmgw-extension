@@ -25,7 +25,7 @@ Release artifacts, image digests and published notes remain on the
   proxy, or upstream instead of only a 10-second timeout. The catalog
   client itself is unchanged in budget: 10 seconds overall, with a
   5-second dial, a 5-second TLS handshake, and an 8-second wait for
-  response headers. No operator action.
+  response headers. No operator action (#20).
 - Anonymous OpenCode Zen requests no longer fail outright on a host
   without direct egress: when the direct connection fails before any
   request byte is sent, the same anonymous-shaped request is retried
@@ -58,6 +58,12 @@ Release artifacts, image digests and published notes remain on the
   a dependency pin lags the latest release, as well as when the pins
   in README.md, docker-compose.yml, and go.mod disagree or the
   extension pin lags the latest release.
+
+### Dependencies
+
+- `golang.org/x/net` v0.38.0 → v0.57.0, and indirect
+  `golang.org/x/text` v0.40.0, `golang.org/x/crypto` v0.36.0 →
+  v0.54.0, `golang.org/x/sys` v0.31.0 → v0.47.0 (#20).
 
 ## [0.0.8] - 2026-12-07
 
