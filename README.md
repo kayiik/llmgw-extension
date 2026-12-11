@@ -84,7 +84,7 @@ downloading either one.
 
 ### Compatibility for 0.0.9
 
-- `llm-gateway 0.0.4` or later; the current matching release is `0.0.15`. The gateway forwards the Codex OAuth client
+- `llm-gateway 0.0.4` or later; the current matching release is `0.0.16`. The gateway forwards the Codex OAuth client
   its operator configures, sends Codex Responses requests natively, and sends
   each provider's timeout, which this release applies to the provider;
   without one, a provider's answer may take 300 seconds to begin and pause as
