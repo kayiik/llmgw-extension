@@ -73,8 +73,9 @@ func TestListenAddressBracketsAnIPv6Host(t *testing.T) {
 }
 
 // The server bounds how long a caller may take to send its headers and how
-// long a connection may idle, and nothing else: a read or write deadline
-// would cut off a stream that is still flowing.
+// long a connection may idle, and nothing else at the server level: a
+// server-wide read or write deadline would cut off a stream that is still
+// flowing. The body's arrival carries its own per-request deadline.
 func TestHTTPServerBoundsOnlyHeadersAndIdleConnections(t *testing.T) {
 	server := newHTTPServer("127.0.0.1:18888", http.NotFoundHandler())
 	if server.Addr != "127.0.0.1:18888" || server.ReadHeaderTimeout != 10*time.Second || server.IdleTimeout != 120*time.Second ||

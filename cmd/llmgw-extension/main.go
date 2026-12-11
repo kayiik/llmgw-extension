@@ -127,9 +127,10 @@ func newZenAnonymousHTTPClient() *http.Client {
 // newHTTPServer serves handler on addr. A caller has 10 seconds to send a
 // request's headers, and a connection left idle for two minutes is closed,
 // so neither a stalled client nor an abandoned connection is held forever.
-// Nothing bounds a request once its headers are in: a stream lasts as long
-// as its provider keeps sending, and a ReadTimeout or a WriteTimeout would
-// cut it off.
+// There is no server-wide ReadTimeout or WriteTimeout: a stream lasts as
+// long as its provider keeps sending, and either would cut it off. The
+// body's arrival is bounded instead by a per-request read deadline in the
+// server package, cleared once the body is in.
 func newHTTPServer(addr string, handler http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,
