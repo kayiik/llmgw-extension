@@ -91,8 +91,26 @@ jobs:
       - name: Validate workflows
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
 
+      # Semantic wiring actionlint cannot see: reusable-workflow inputs
+      # per trigger, caller/callee permissions, draft-release
+      # visibility and untagged-* readback, resumable uploads, and
+      # Dockerfile/go.mod/CI pin consistency (the v0.0.9 failure).
+      - name: Validate workflow wiring semantics
+        run: |
+          python3 scripts/check-workflow-wiring.py --self-test
+          python3 scripts/check-workflow-wiring.py
+
       - name: Validate container definition
         run: docker buildx build --check .
+
+      # Actually build the image: --check only lints the Dockerfile, so
+      # a builder pin lagging go.mod passed CI and failed first at
+      # release time (v0.0.9). Single-arch plus a version smoke is
+      # enough to catch that class on the pull request.
+      - name: Build container image and smoke it
+        run: |
+          docker build --tag llmgw-extension:ci .
+          docker run --rm llmgw-extension:ci version
 
       - name: Validate compose definition
         env:
@@ -104,5 +122,6 @@ jobs:
       - name: Check version pins agree
         env:
           GH_TOKEN: ${{ github.token }}
+          CHECK_PINS_STRICT: "1"
         run: scripts/check-pins.sh
 

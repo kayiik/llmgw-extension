@@ -82,7 +82,7 @@ container tags omit the leading `v`.
 The repository and container are private. Authenticate with GitHub before
 downloading either one.
 
-### Compatibility for 0.0.8
+### Compatibility for 0.0.9
 
 - `llm-gateway 0.0.4` or later; the current matching release is `0.0.15`. The gateway forwards the Codex OAuth client
   its operator configures, sends Codex Responses requests natively, and sends
