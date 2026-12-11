@@ -9,6 +9,14 @@ Release artifacts, image digests and published notes remain on the
 
 ## [Unreleased]
 
+### Changed
+
+- The documented version pins are current again after the family
+  release round: extension 0.0.9, `llm-gateway` 0.0.15, `llmgw-core`
+  0.0.8, `llm-translate` 0.0.10, `llm-provider-auth` 0.0.3. The
+  extension now builds on `llmgw-core` v0.0.8 and
+  `llm-provider-auth` v0.0.3.
+
 ## [0.0.9] - 2026-12-11
 
 ### Fixed
