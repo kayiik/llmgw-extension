@@ -18,9 +18,43 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Draft releases are only visible with push access, so deciding whether
+  # a tag push is a new release or a resume needs a contents: write
+  # token. Keep it in the smallest possible job: no checkout, no
+  # actions, one inline query. Validate stays read-only.
+  release-probe:
+    name: probe existing release state
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      draft_count: ${{ steps.probe.outputs.draft_count }}
+      published_count: ${{ steps.probe.outputs.published_count }}
+    steps:
+      - name: Count published and draft releases for the tag
+        id: probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$TAG" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          releases=$(gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100")
+          # A staged draft reads back with an untagged-* tag_name once
+          # its body has been edited; it keeps the release name, so
+          # match a resumable draft by either.
+          matches=$(printf '%s' "$releases" | jq --arg tag "$TAG" '[.[][] | select(.tag_name == $tag or (.draft == true and .name == $tag and (.tag_name | startswith("untagged-"))))]')
+          {
+            echo "published_count=$(printf '%s' "$matches" | jq '[.[] | select(.draft == false)] | length')"
+            echo "draft_count=$(printf '%s' "$matches" | jq '[.[] | select(.draft == true)] | length')"
+          } >> "$GITHUB_OUTPUT"
+
   validate:
     name: validate release identity
+    needs: release-probe
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     outputs:
       tag: ${{ steps.identity.outputs.tag }}
       version: ${{ steps.identity.outputs.version }}
@@ -36,18 +70,38 @@ jobs:
       - name: Validate tag and source
         id: identity
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          PUBLISHED_COUNT: ${{ needs.release-probe.outputs.published_count }}
+          DRAFT_COUNT: ${{ needs.release-probe.outputs.draft_count }}
         run: |
           set -euo pipefail
           printf '%s' "$TAG" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
-          default_branch=$(gh api "repos/$GH_REPO" --jq .default_branch)
-          default_commit=$(gh api "repos/$GH_REPO/commits/$default_branch" --jq .sha)
-          test "$default_commit" = "$GITHUB_SHA"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "release already exists for $TAG" >&2
+          test "${PUBLISHED_COUNT:-0}" -eq 0 || {
+            echo "release already exists for $TAG; published version tags are immutable" >&2
             exit 1
+          }
+          test "${DRAFT_COUNT:-0}" -le 1 || {
+            echo "multiple draft releases exist for $TAG; refusing ambiguous resume" >&2
+            exit 1
+          }
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          if [ "${DRAFT_COUNT:-0}" -eq 1 ]; then
+            # Resume: the staged draft proves this tag already started,
+            # so the tag commit may lag main; it must still be on main.
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+              echo "draft release commit is no longer on main" >&2
+              exit 1
+            }
+          else
+            test "$(git rev-parse origin/main)" = "$GITHUB_SHA" || {
+              echo "new release tags must point at the current main head" >&2
+              exit 1
+            }
           fi
+          grep -Eq "^## \[${TAG#v}\]" CHANGELOG.md || {
+            echo "CHANGELOG.md has no section for ${TAG#v}" >&2
+            exit 1
+          }
           build_time=$(date -u -d "$(git show -s --format=%cI "$GITHUB_SHA")" +'%Y-%m-%dT%H:%M:%SZ')
           {
             echo "tag=$TAG"
@@ -65,6 +119,7 @@ jobs:
     name: binaries / SBOM / checksums
     needs: [validate, ci]
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -149,16 +204,18 @@ jobs:
           path: dist/*
           if-no-files-found: error
           retention-days: 7
+          overwrite: true
 
   image:
     name: multi-architecture image
     needs: [validate, ci]
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
     outputs:
-      digest: ${{ steps.build.outputs.digest }}
+      digest: ${{ steps.confirm.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -174,25 +231,44 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Refuse an existing immutable version tag
+      - name: Check resumable version image
+        id: existing
         env:
           VERSION: ${{ needs.validate.outputs.version }}
+          COMMIT: ${{ needs.validate.outputs.commit }}
         run: |
           set -euo pipefail
+          # Resume semantics: an existing version tag is reused only
+          # when its labels prove it is this release's image (same
+          # version and commit); a tag pointing at another commit is
+          # immutable and refuses. Without reuse, any failure after
+          # the image push wedges the release on its own image.
           target="ghcr.io/${GITHUB_REPOSITORY}:$VERSION"
           inspect_error=$(mktemp)
           trap 'rm -f "$inspect_error"' EXIT
-          if docker buildx imagetools inspect "$target" > /dev/null 2>"$inspect_error"; then
-            echo "immutable image tag already exists: $target" >&2
-            exit 1
-          fi
-          grep -Eqi 'manifest unknown|name unknown|(^|: )not found$' "$inspect_error" || {
+          if manifest=$(docker buildx imagetools inspect "$target" --format '{{json .Manifest}}' 2>"$inspect_error"); then
+            images=$(docker buildx imagetools inspect "$target" --format '{{json .Image}}')
+            printf '%s' "$images" | jq -e --arg version "$VERSION" --arg commit "$COMMIT" '
+              [. | to_entries[] | select(.key == "linux/amd64" or .key == "linux/arm64")] as $images |
+              ($images | length) == 2 and
+              all($images[]; .value.config.Labels["org.opencontainers.image.version"] == $version and
+                             .value.config.Labels["org.opencontainers.image.revision"] == $commit)
+            ' >/dev/null || {
+              echo "immutable image tag $target exists for another commit" >&2
+              exit 1
+            }
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "digest=$(printf '%s' "$manifest" | jq -r .digest)" >> "$GITHUB_OUTPUT"
+          elif grep -Eqi 'manifest unknown|name unknown|(^|: )not found$' "$inspect_error"; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          else
             cat "$inspect_error" >&2
             exit 1
-          }
+          fi
 
       - name: Build and publish immutable image
         id: build
+        if: steps.existing.outputs.exists != 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -212,9 +288,20 @@ jobs:
             BUILD_TIME=${{ needs.validate.outputs.build_time }}
             SOURCE_DATE_EPOCH=${{ needs.validate.outputs.source_date_epoch }}
 
+      - name: Select image digest
+        id: confirm
+        env:
+          EXISTING_DIGEST: ${{ steps.existing.outputs.digest }}
+          BUILT_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          digest="${BUILT_DIGEST:-$EXISTING_DIGEST}"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
       - name: Verify image manifest
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.confirm.outputs.digest }}
           VERSION: ${{ needs.validate.outputs.version }}
           COMMIT: ${{ needs.validate.outputs.commit }}
         run: |
@@ -250,9 +337,14 @@ jobs:
     name: publish GitHub release
     needs: [validate, binaries, image]
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: extension-release-assets-${{ needs.validate.outputs.tag }}
@@ -262,8 +354,83 @@ jobs:
         working-directory: dist
         run: sha256sum -c SHA256SUMS
 
-      - name: Publish release
+      - name: Stage and publish release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.validate.outputs.tag }}
-        run: gh release create "$TAG" dist/* --verify-tag --generate-notes --title "$TAG" --latest
+          COMMIT: ${{ needs.validate.outputs.commit }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Notes come from the curated CHANGELOG section validate
+          # required, not generated notes, so they cannot diverge.
+          awk -v version="$VERSION" '
+            $0 ~ "^## \\[" version "\\]" { capture=1; next }
+            capture && /^## \[/ { exit }
+            capture { print }
+          ' CHANGELOG.md > release-notes.md
+          test -s release-notes.md
+
+          releases=$(gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100")
+          # A staged draft reads back with an untagged-* tag_name once
+          # its body has been edited; it keeps the release name, so
+          # match a resumable draft by either.
+          matches=$(printf '%s' "$releases" | jq --arg tag "$TAG" '[.[][] | select(.tag_name == $tag or (.draft == true and .name == $tag and (.tag_name | startswith("untagged-"))))]')
+          match_count=$(printf '%s' "$matches" | jq 'length')
+          published_count=$(printf '%s' "$matches" | jq '[.[] | select(.draft == false)] | length')
+          test "$published_count" -eq 0 || {
+            echo "published release already exists for $TAG" >&2
+            exit 1
+          }
+          if [ "$match_count" -eq 1 ]; then
+            release_id=$(printf '%s' "$matches" | jq -r '.[0].id')
+            test "$(printf '%s' "$matches" | jq -r '.[0].draft')" = "true" || {
+              echo "existing release for $TAG is not a draft" >&2
+              exit 1
+            }
+            gh api --method PATCH "repos/$GH_REPO/releases/$release_id" \
+              -f tag_name="$TAG" -f name="$TAG" --jq .id >/dev/null
+          elif [ "$match_count" -eq 0 ]; then
+            created=$(gh api --method POST "repos/$GH_REPO/releases" \
+              -f tag_name="$TAG" \
+              -f target_commitish="$COMMIT" \
+              -f name="$TAG" \
+              -F draft=true \
+              -F body=@release-notes.md)
+            release_id=$(printf '%s' "$created" | jq -r .id)
+          else
+            echo "expected at most one resumable draft for $TAG, found $match_count" >&2
+            exit 1
+          fi
+
+          mapfile -t asset_ids < <(gh api --paginate --slurp \
+            "repos/$GH_REPO/releases/$release_id/assets?per_page=100" | jq -r '.[][] | .id')
+          for asset_id in "${asset_ids[@]}"; do
+            gh api --method DELETE "repos/$GH_REPO/releases/assets/$asset_id"
+          done
+          gh release upload "$TAG" dist/*
+
+          local_manifest=$(mktemp)
+          remote_manifest=$(mktemp)
+          trap 'rm -f "$local_manifest" "$remote_manifest"' EXIT
+          for file in dist/*; do
+            printf '%s  %s\n' "$(sha256sum "$file" | cut -d' ' -f1)" "$(basename "$file")"
+          done | sort -k2,2 > "$local_manifest"
+          assets=$(gh api --paginate --slurp "repos/$GH_REPO/releases/$release_id/assets?per_page=100")
+          test "$(printf '%s' "$assets" | jq '[.[][] | select(.digest == null)] | length')" -eq 0 || {
+            echo "staged draft has an asset with no digest; refusing inexact manifest" >&2
+            exit 1
+          }
+          printf '%s' "$assets" |
+            jq -r '.[][] | "\(.digest | sub("^sha256:"; ""))  \(.name)"' |
+            sort -k2,2 > "$remote_manifest"
+          diff -u "$local_manifest" "$remote_manifest"
+
+          # Bind the tag in the same PATCH that clears draft: a staged
+          # draft reads back untagged-*, and editing its body resets it
+          # to a fresh untagged-* even after a repair PATCH.
+          gh api --method PATCH "repos/$GH_REPO/releases/$release_id" \
+            -f body=@release-notes.md --jq .id >/dev/null
+          published=$(gh api --method PATCH "repos/$GH_REPO/releases/$release_id" -f tag_name="$TAG" -F draft=false)
+          test "$(printf '%s' "$published" | jq -r .draft)" = "false"
+          test "$(printf '%s' "$published" | jq -r .tag_name)" = "$TAG"

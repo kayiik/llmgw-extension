@@ -17,6 +17,21 @@ Release artifacts, image digests and published notes remain on the
   extension now builds on `llmgw-core` v0.0.8 and
   `llm-provider-auth` v0.0.3.
 
+### Fixed
+
+- The release pipeline is resumable: a probe job that can see draft
+  releases decides new-release versus resume, an existing version
+  image is reused when its labels prove it is this release's image,
+  and publication stages or reuses the draft by release id, binds the
+  tag in the publish call, and uses the curated CHANGELOG section as
+  the notes. Previously any failure after the image push wedged the
+  release on its own immutable image tag. CI now builds the container
+  image and smokes it, and runs semantic workflow-wiring checks
+  (including Dockerfile builder versus `go.mod` pin consistency, the
+  v0.0.9 failure) with self-tests against the pre-fix shapes. The pin
+  lag check reads the latest published release and fails closed in
+  CI. No operator action; the daemon itself is unchanged.
+
 ## [0.0.9] - 2026-12-11
 
 ### Fixed

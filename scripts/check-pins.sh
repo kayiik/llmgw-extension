@@ -10,9 +10,11 @@
 #
 # Usage: scripts/check-pins.sh
 # It needs no network for the consistency checks. The lag check reads the
-# latest release through `gh api` when gh is available (CI sets GH_TOKEN),
-# and falls back to local git tags; when neither yields a version it warns
-# and skips only the lag check.
+# latest published release through `gh api .../releases/latest` when gh is
+# available (CI sets GH_TOKEN), and falls back to local git tags. With
+# CHECK_PINS_STRICT=1 (CI) an undeterminable latest release fails the
+# check instead of skipping it; locally it warns and skips only the lag
+# check.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -38,6 +40,9 @@ readme_gw=$(pick README.md '.*current matching release is `\([0-9][0-9.]*\)`.*')
 [ -n "$readme_gw" ] || fail "README.md names no current matching llm-gateway release"
 [ "$readme_ext" = "$compose_ext" ] || fail "extension pin differs: README $readme_ext, compose $compose_ext"
 [ "$readme_gw" = "$compose_gw" ] || fail "gateway pin differs: README current matching release $readme_gw, compose $compose_gw"
+readme_compat=$(pick README.md '^### Compatibility for \([0-9][0-9.]*\).*')
+[ -n "$readme_compat" ] || fail "README.md names no compatibility version"
+[ "$readme_compat" = "$readme_ext" ] || fail "compatibility heading $readme_compat differs from extension pin $readme_ext"
 
 # The dependency pins README states must be the ones go.mod requires.
 for module in llmgw-core llm-provider-auth llm-translate; do
@@ -51,13 +56,16 @@ done
 # The extension pin must not lag the latest release.
 latest=""
 if command -v gh >/dev/null 2>&1; then
-	latest=$(gh api repos/kayiik/llmgw-extension/releases --jq '.[0].tag_name' 2>/dev/null || true)
+	latest=$(gh api repos/kayiik/llmgw-extension/releases/latest --jq '.tag_name' 2>/dev/null || true)
 fi
 if [ -z "$latest" ]; then
 	latest=$(git tag --sort=-v:refname 2>/dev/null | head -n 1 || true)
 fi
 latest=${latest#v}
 if [ -z "$latest" ]; then
+	if [ "${CHECK_PINS_STRICT:-}" = "1" ]; then
+		fail "could not determine the latest release"
+	fi
 	printf 'check-pins: warning: could not determine the latest release; skipping the lag check\n' >&2
 	exit 0
 fi
@@ -70,10 +78,13 @@ for module in llmgw-core llm-provider-auth llm-translate; do
 	dep_pin=$(pick go.mod "^[[:space:]]*github.com/kayiik/$module v\\([0-9][0-9.]*\\).*")
 	dep_latest=""
 	if command -v gh >/dev/null 2>&1; then
-		dep_latest=$(gh api "repos/kayiik/$module/releases" --jq '.[0].tag_name' 2>/dev/null || true)
+		dep_latest=$(gh api "repos/kayiik/$module/releases/latest" --jq '.tag_name' 2>/dev/null || true)
 	fi
 	dep_latest=${dep_latest#v}
 	if [ -z "$dep_latest" ]; then
+		if [ "${CHECK_PINS_STRICT:-}" = "1" ]; then
+			fail "could not determine the latest release of $module"
+		fi
 		printf 'check-pins: warning: could not determine the latest release of %s; skipping its lag check\n' "$module" >&2
 		continue
 	fi
