@@ -9,6 +9,15 @@ Release artifacts, image digests and published notes remain on the
 
 ## [Unreleased]
 
+### Added
+
+- A request body must now arrive within a minute of its headers, for
+  invoke, stream, refresh and OAuth calls alike. A caller that stalls or
+  trickles its body past that is cut off and answered as a failed or
+  invalid body, instead of holding its connection and handler indefinitely
+  under the size caps alone. The deadline is cleared once the body is in,
+  so a stream that runs longer is not cut.
+
 ### Changed
 
 - The documented version pins are current again after the family

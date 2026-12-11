@@ -31,6 +31,16 @@ const (
 	maxControlBodyBytes = 1 << 20
 )
 
+// requestBodyReadTimeout bounds how long a caller may take to deliver a
+// request body once its headers are in. The size caps alone never trip on
+// a body that trickles or stalls, so without a deadline such a caller
+// holds its handler and connection indefinitely. The caller is a gateway
+// sending a body it already holds in memory, over loopback or a local
+// network, so a minute is generous even for a full-size body. It is a
+// per-request read deadline, cleared as soon as the body is read, so an
+// invoke or a stream that runs longer is not cut.
+const requestBodyReadTimeout = time.Minute
+
 type Vertical interface {
 	core.Provider
 	Info() extension.ProviderInfo
@@ -51,7 +61,10 @@ type AllowanceCapable interface {
 }
 
 type Server struct {
-	secret string
+	// bodyReadTimeout is requestBodyReadTimeout; a field so tests can
+	// shorten it.
+	bodyReadTimeout time.Duration
+	secret          string
 	// authorization is the Authorization header that carries the secret.
 	authorization []byte
 	verticals     map[string]Vertical
@@ -60,9 +73,10 @@ type Server struct {
 func NewServer(secret string) *Server {
 	secret = strings.TrimSpace(secret)
 	return &Server{
-		secret:        secret,
-		authorization: []byte("Bearer " + secret),
-		verticals:     make(map[string]Vertical),
+		bodyReadTimeout: requestBodyReadTimeout,
+		secret:          secret,
+		authorization:   []byte("Bearer " + secret),
+		verticals:       make(map[string]Vertical),
 	}
 }
 
@@ -112,10 +126,25 @@ func writeBodyRefusal(w http.ResponseWriter, err error, invalid string) {
 	writeRefusal(w, http.StatusBadRequest, invalid)
 }
 
+// boundBodyRead sets the deadline for the body's arrival and returns the
+// function that clears it. The caller clears it as soon as the body is
+// read: from then on the handler is answering, not reading, and a stream
+// must not be cut by a deadline set for the upload. Where the transport
+// cannot set a deadline (a test recorder), the read proceeds unbounded in
+// time, as before, rather than failing.
+func (s *Server) boundBodyRead(w http.ResponseWriter) func() {
+	controller := http.NewResponseController(w)
+	if err := controller.SetReadDeadline(time.Now().Add(s.bodyReadTimeout)); err != nil {
+		return func() {}
+	}
+	return func() { _ = controller.SetReadDeadline(time.Time{}) }
+}
+
 // readRequestBody reads an invoke or stream body of at most
 // maxRequestBodyBytes, answering 413 when the caller sends more instead of
 // reading an unbounded body into memory.
-func readRequestBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+func (s *Server) readRequestBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	defer s.boundBodyRead(w)()
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBodyBytes))
 	if err != nil {
 		writeBodyRefusal(w, err, "failed to read body")
@@ -125,8 +154,11 @@ func readRequestBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 }
 
 // decodeControlBody decodes a refresh or OAuth JSON body of at most
-// maxControlBodyBytes, answering 413 when the caller sends more.
-func decodeControlBody[T any](w http.ResponseWriter, r *http.Request, dst *T) bool {
+// maxControlBodyBytes, answering 413 when the caller sends more. Decoding
+// one JSON value need not consume the body to its end, so the deadline is
+// cleared explicitly rather than left on the connection.
+func (s *Server) decodeControlBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+	defer s.boundBodyRead(w)()
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxControlBodyBytes)).Decode(dst); err != nil {
 		writeBodyRefusal(w, err, "invalid request")
 		return false
@@ -295,7 +327,7 @@ func (s *Server) handleInvoke(w http.ResponseWriter, r *http.Request, v Vertical
 		writeRefusal(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	body, ok := readRequestBody(w, r)
+	body, ok := s.readRequestBody(w, r)
 	if !ok {
 		return
 	}
@@ -326,7 +358,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, v Vertical
 		writeRefusal(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	body, ok := readRequestBody(w, r)
+	body, ok := s.readRequestBody(w, r)
 	if !ok {
 		return
 	}
@@ -393,7 +425,7 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request, v Vertica
 		return
 	}
 	var req extension.RefreshRequest
-	if !decodeControlBody(w, r, &req) {
+	if !s.decodeControlBody(w, r, &req) {
 		return
 	}
 	refreshed, err := refreshable.Refresh(r.Context(), req.Record)
@@ -431,7 +463,7 @@ func (s *Server) handleOAuth(w http.ResponseWriter, r *http.Request, v Vertical,
 			return
 		}
 		var req extension.OAuthStartRequest
-		if !decodeControlBody(w, r, &req) {
+		if !s.decodeControlBody(w, r, &req) {
 			return
 		}
 		auth, err := driver.Start(r.Context(), oauthflow.StartRequest{
@@ -458,7 +490,7 @@ func (s *Server) handleOAuth(w http.ResponseWriter, r *http.Request, v Vertical,
 			return
 		}
 		var req extension.OAuthPollRequest
-		if !decodeControlBody(w, r, &req) {
+		if !s.decodeControlBody(w, r, &req) {
 			return
 		}
 		pollResult, err := deviceDriver.Poll(r.Context(), req.Flow)
@@ -481,7 +513,7 @@ func (s *Server) handleOAuth(w http.ResponseWriter, r *http.Request, v Vertical,
 			return
 		}
 		var req extension.OAuthExchangeRequest
-		if !decodeControlBody(w, r, &req) {
+		if !s.decodeControlBody(w, r, &req) {
 			return
 		}
 		record, err := codeDriver.Exchange(r.Context(), req.Flow, req.Code)
