@@ -9,7 +9,13 @@ Release artifacts, image digests and published notes remain on the
 
 ## [Unreleased]
 
+## [0.0.9] - 2026-12-11
+
 ### Fixed
+
+- CI runs on pushes to `main` again: the push trigger was removed in
+  `6a99162`, so merges to `main` had no CI run until it was restored
+  alongside the pull-request trigger (#22). No operator action.
 
 - The OpenCode Zen catalog client no longer shares the process-wide
   default HTTP transport, and it resolves the ambient proxy fresh on
@@ -64,6 +70,12 @@ Release artifacts, image digests and published notes remain on the
 - `golang.org/x/net` v0.38.0 → v0.57.0, and indirect
   `golang.org/x/text` v0.40.0, `golang.org/x/crypto` v0.36.0 →
   v0.54.0, `golang.org/x/sys` v0.31.0 → v0.47.0 (#20).
+- Go 1.27.5 (go directive, from 1.27.4) and `golang.org/x/net`
+  v0.57.0 → v0.64.0, with `golang.org/x/crypto` v0.60.0,
+  `golang.org/x/sys` v0.50.0 and `golang.org/x/text` v0.44.0 (#22):
+  fixes the reachable vulnerabilities `govulncheck` reported under
+  Go 1.27.4 / x/net v0.57.0 (GO-2026-7038, GO-2026-7049,
+  GO-2026-7051, GO-2026-7052).
 
 ## [0.0.8] - 2026-12-07
 
