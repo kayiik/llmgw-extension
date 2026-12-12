@@ -76,13 +76,10 @@ The extension follows semantic versioning. Release tags use `vMAJOR.MINOR.PATCH`
 container tags omit the leading `v`.
 
 - Native binaries and checksums: the repository's GitHub Releases page.
-- Container: `ghcr.io/kayiik/llmgw-extension:0.0.9`.
+- Container: `ghcr.io/kayiik/llmgw-extension:0.0.10`.
 - Runtime identity: `llmgw-extension version`.
 
-The repository and container are private. Authenticate with GitHub before
-downloading either one.
-
-### Compatibility for 0.0.9
+### Compatibility for 0.0.10
 
 - `llm-gateway 0.0.4` or later; the current matching release is `0.0.16`. The gateway forwards the Codex OAuth client
   its operator configures, sends Codex Responses requests natively, and sends
