@@ -81,7 +81,7 @@ container tags omit the leading `v`.
 
 ### Compatibility for 0.0.10
 
-- `llm-gateway 0.0.4` or later; the current matching release is `0.0.16`. The gateway forwards the Codex OAuth client
+- `llm-gateway 0.0.4` or later; the current matching release is `0.0.17`. The gateway forwards the Codex OAuth client
   its operator configures, sends Codex Responses requests natively, and sends
   each provider's timeout, which this release applies to the provider;
   without one, a provider's answer may take 300 seconds to begin and pause as
@@ -94,7 +94,7 @@ container tags omit the leading `v`.
   Google Antigravity a `response_format` too, which this release sends as
   their structured output; and marks a daemon older than this release as
   needing an update
-- `llmgw-core 0.0.8`
+- `llmgw-core 0.0.9`
 - `llm-provider-auth 0.0.3`
 - `llm-translate 0.0.10`
 

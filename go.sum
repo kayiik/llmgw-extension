@@ -6,8 +6,8 @@ github.com/kayiik/llm-provider-auth v0.0.3 h1:WpAyP/+OcZmTZviDH3OwGF3zd8qfed3Dyi
 github.com/kayiik/llm-provider-auth v0.0.3/go.mod h1:ZkX5PAVlTomHuglA8dTvrk/inNexe7YQq0Oey+dj8nc=
 github.com/kayiik/llm-translate v0.0.10 h1:GzG76DKThbM2/idWtdodD2nOaBxuDjAOfXwKTGNLubg=
 github.com/kayiik/llm-translate v0.0.10/go.mod h1:TCmZ3uDwod5ZenNLa07GeA/aMutKKZCJnmfMLvmvl/0=
-github.com/kayiik/llmgw-core v0.0.8 h1:Bk0oy7QpYD5ohjKv/z65nHc+YiI3hb6LxnpDxw2TrZ0=
-github.com/kayiik/llmgw-core v0.0.8/go.mod h1:HV6+IDRGeO+qsAG0ly+D/Sffqk5tnEglksN13kx9oSs=
+github.com/kayiik/llmgw-core v0.0.9 h1:+XfNx+GkRzbYkiNJ6l6f2SI7FOmE/EAGQ64JSKUtpBI=
+github.com/kayiik/llmgw-core v0.0.9/go.mod h1:umEmiozyXIEtdDiZua00X3brVUdPDbJ6YdkRKMefdpE=
 github.com/klauspost/compress v1.20.2 h1:v5tiZvm1KGLyg5d5oXdXe3lsSPrbEUiKoXGia//I7Qo=
 github.com/klauspost/compress v1.20.2/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
 github.com/refraction-networking/utls v1.8.2 h1:j4Q1gJj0xngdeH+Ox/qND11aEfhpgoEvV+S9iJ2IdQo=
