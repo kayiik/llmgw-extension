@@ -81,7 +81,7 @@ container tags omit the leading `v`.
 
 ### Compatibility for 0.0.10
 
-- `llm-gateway 0.0.4` or later; the current matching release is `0.0.17`. The gateway forwards the Codex OAuth client
+- `llm-gateway 0.0.4` or later; the current matching release is `0.0.18`. The gateway forwards the Codex OAuth client
   its operator configures, sends Codex Responses requests natively, and sends
   each provider's timeout, which this release applies to the provider;
   without one, a provider's answer may take 300 seconds to begin and pause as
